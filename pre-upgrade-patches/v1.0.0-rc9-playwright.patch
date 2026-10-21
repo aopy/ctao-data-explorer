@@ -1,7 +1,7 @@
 diff --git a/tests/test_playwright.py b/tests/test_playwright.py
 --- a/tests/test_playwright.py
 +++ b/tests/test_playwright.py
-@@ -56,14 +56,25 @@
+@@ -56,14 +56,26 @@
      page.screenshot(path=f"{SCREENSHOTS_DIR}/login_after_redirect.png")
 
 
@@ -16,8 +16,9 @@ diff --git a/tests/test_playwright.py b/tests/test_playwright.py
      expect(resolve_button).to_be_visible()
 -    resolve_button.click()
 +    with page.expect_response(
-+        lambda response: response.url.endswith("/object_resolve")
-+        and response.request.method == "POST",
++        lambda response: (
++            response.url.endswith("/object_resolve") and response.request.method == "POST"
++        ),
 +        timeout=30000,
 +    ) as resolution:
 +        resolve_button.click()
@@ -33,7 +34,15 @@ diff --git a/tests/test_playwright.py b/tests/test_playwright.py
 
      expect(page.locator("#coord1Input")).not_to_have_value("")
      expect(page.locator("#coord2Input")).not_to_have_value("")
-@@ -327,10 +338,7 @@
+@@ -311,6 +323,7 @@
+
+
+ @pytest.mark.verifies_usecase("SUSS-UC-050-01")
++@pytest.mark.skip(reason="NED service unavailable; re-enable when the service recovers.")
+ def test_resolve_coordinates_by_ned(page: Page):
+     """Resolve coordinates for an object name via NED and verify both deg and hms/dms formats.
+     Steps:
+@@ -327,10 +340,7 @@
          page.locator("#useNedCheck").check()
 
      with allure.step('Enter "Mrk 501" and resolve via NED'):

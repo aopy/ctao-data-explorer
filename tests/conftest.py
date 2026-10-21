@@ -49,6 +49,7 @@ def mock_dcache():
     ctx.load_cert_chain(cert_path, key_path)
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     server.last_token = None
+    server.get_count = 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield server
