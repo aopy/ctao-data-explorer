@@ -11,14 +11,15 @@ FRONTEND_ORIGIN = (os.getenv("FRONTEND_URL") or "https://ctao-data-explorer.test
 
 
 class MockDCacheHandler(BaseHTTPRequestHandler):
-    """Minimal dCache mock that validates bearer token JWT claims.
+    """Minimal dCache mock that records decoded bearer token JWT claims.
 
     Serves a static file for any GET with a non-empty Bearer token.
     Decodes the JWT payload and stores it on ``server.last_token``
-    for test assertions.
+    for test assertions. It does not verify signatures or enforce storage policy.
     """
 
     def do_GET(self) -> None:
+        self.server.get_count += 1  # type: ignore[attr-defined]
         auth = self.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
             self.send_response(401)

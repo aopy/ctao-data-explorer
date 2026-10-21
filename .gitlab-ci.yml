@@ -1,6 +1,6 @@
 include:
   - project: cta-computing/common/aiv-toolkit
-    ref: 8dc4975420b8ead5154d82eb838e551505e900b6
+    ref: 8121c3afb22de77be6db7ad85c3578a06bef3c7b
     file: ci-functions.yml
   - aiv-config.yml
 
@@ -281,8 +281,6 @@ k8s-integration-tests:
       - test_frontend_screenshot_1_initial.png
       - test_frontend_screenshot_2_resolve.png
       - test_frontend_screenshot_3_search.png
-      - test_frontend_screenshot_4_download_before_assert.png
-      - test_frontend_screenshot_5_download.png
       - login_before_submit.png
       - login_at_callback.png
       - login_after_redirect.png
@@ -296,9 +294,6 @@ k8s-integration-tests:
       - basket_after_add.png
       - test_download_alert.png
       - test_download_without_login.png
-      - test_download_loading.png
-      - test_download_multiple_1.png
-      - test_download_multiple_2.png
       - allure-report.html
       - allure.tar.gz
     expose_as: "K8s Integration Test Results"
