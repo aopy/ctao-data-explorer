@@ -21,6 +21,7 @@ dependencies = [
     "pyvo>=1,<2",
     "numpy>=2.1,<2.2",
     "requests>=2.33,<2.34",
+    "certifi>=2026.10.19",
     "cryptography>=46.0.5,<47",
     "hiredis>=3.2,<3.3",
     "authlib>=1.6,<1.8",

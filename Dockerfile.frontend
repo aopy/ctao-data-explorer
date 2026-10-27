@@ -1,5 +1,5 @@
 # Frontend (Node.js)
-FROM harbor.cta-observatory.org/proxy_cache/node:24.13-alpine AS build
+FROM harbor.cta-observatory.org/proxy_cache/node:24.22.1-alpine AS build
 
 WORKDIR /frontend
 

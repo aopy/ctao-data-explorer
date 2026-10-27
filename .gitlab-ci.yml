@@ -57,7 +57,8 @@ pre-commit-hooks:
   before_script:
     - apt update && apt install -y --no-install-recommends git
     - python --version
-    - pip install uv
+    - python -m pip install "pip @ https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl#sha256=fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70"
+    - python -m pip install 'uv>=0.13.4'
     - uv sync --locked --extra all
   script:
     - uv run prek run --all-files
@@ -122,6 +123,24 @@ list-images:
       when: never
     - exists:
         - "$CHART_LOCATION/Chart.yaml"
+  script:
+    - >-
+      make report-helm-images CHART_IMAGE_LIST=./cluster-image-list.txt HELM=helm
+      CHART_EXTRA_VALUES="-f $CHART_VALUES --set
+      auth.image.tag=$DOCKER_TAG,backend.image.tag=$DOCKER_TAG,download.image.tag=$DOCKER_TAG,frontend.image.tag=$DOCKER_TAG,mockTap.image.tag=$DOCKER_TAG"
+
+scan-all-images:
+  stage: tests
+  image: harbor.cta-observatory.org/proxy_cache/aquasec/trivy:latest
+  needs:
+    - build
+    - git-info
+    - list-images
+  script:
+    - |
+      for image in $(cat ./cluster-image-list.txt); do
+        trivy image --scanners vuln,misconfig --severity CRITICAL --exit-code 0 "$image"
+      done
 
 build-docs:
   rules:
@@ -196,7 +215,7 @@ unit-tests-backend:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
       when: never
     - !reference [.documentation-only, rules]
-  image: harbor.cta-observatory.org/proxy_cache/astral/uv:0.11-python3.12-trixie
+  image: harbor.cta-observatory.org/proxy_cache/astral/uv:0.13.5-python3.12-trixie
   services:
     - name: redis:7-alpine
       alias: redis
@@ -236,7 +255,7 @@ unit-tests-frontend:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
       when: never
     - !reference [.documentation-only, rules]
-  image: harbor.cta-observatory.org/proxy_cache/node:24.2-alpine
+  image: harbor.cta-observatory.org/proxy_cache/node:24.22.1-alpine
   cache:
     key:
       files:
