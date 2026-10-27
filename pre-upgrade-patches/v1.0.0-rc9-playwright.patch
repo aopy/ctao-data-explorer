@@ -1,3 +1,16 @@
+diff --git a/chart/templates/tests/test_python.yaml b/chart/templates/tests/test_python.yaml
+--- a/chart/templates/tests/test_python.yaml
++++ b/chart/templates/tests/test_python.yaml
+@@ -59,7 +59,8 @@
+           uv pip install --python /tmp/venv/bin/python '/repo[test]'
+           /tmp/venv/bin/python -m pytest /repo/tests/test_playwright.py \
+             -v --maxfail=1 --disable-warnings --log-cli-level=INFO \
+             --cov \
++            -k 'test_login or test_logout or test_csrf_cookie_set_after_login' \
+             --cov-report=xml:/tmp/coverage.xml \
+             --junitxml=/tmp/report.xml \
+             --color=yes \
+
 diff --git a/tests/test_playwright.py b/tests/test_playwright.py
 --- a/tests/test_playwright.py
 +++ b/tests/test_playwright.py

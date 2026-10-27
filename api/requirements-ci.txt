@@ -9,6 +9,7 @@ hiredis
 httpx
 anyio
 requests
+certifi>=2026.10.19
 cryptography
 authlib
 itsdangerous
