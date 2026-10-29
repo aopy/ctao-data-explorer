@@ -18,6 +18,12 @@ SCREENSHOTS_DIR = "/tmp/screenshots"
 os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
 
 
+def _open_frontend(page: Page) -> None:
+    page.goto(frontend_url, wait_until="domcontentloaded")
+    expect(page.get_by_role("button", name="Login", exact=True)).to_be_visible(timeout=30000)
+    expect(page.locator("#objectNameInput")).to_be_visible()
+
+
 def _login(page: Page):
     """Login helper for tests that require an authenticated session.
 
@@ -33,7 +39,6 @@ def _login(page: Page):
     login_button = page.get_by_role("button", name="Login", exact=True)
     expect(login_button).to_be_visible()
     login_button.click()
-    page.wait_for_load_state("networkidle")
     expect(page.locator("#username")).to_be_visible()
     page.locator("#username").fill(test_user)
     page.locator("#password").fill(test_password)
@@ -52,7 +57,7 @@ def _login(page: Page):
     # already follows it. Just wait for the actual frontend page to be fully loaded.
     if not page.url.startswith(frontend_url):
         page.wait_for_url(f"{frontend_url}**", timeout=60000)
-    page.wait_for_load_state("networkidle")
+    expect(page.get_by_role("link", name="Profile", exact=True)).to_be_visible(timeout=30000)
     page.screenshot(path=f"{SCREENSHOTS_DIR}/login_after_redirect.png")
 
 
@@ -99,7 +104,7 @@ def test_login(page: Page):
        are visible after successful login.
     """
     with allure.step("Navigate to frontend and verify restricted tabs are absent"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         for tab in ["My Basket", "Preview Jobs", "Query Store", "Profile"]:
             expect(page.get_by_role("link", name=tab, exact=True)).to_have_count(0)
         fn = f"{SCREENSHOTS_DIR}/test_login_before.png"
@@ -138,7 +143,7 @@ def test_logout(page: Page):
     5. Assert public tabs (Search, Results) remain visible.
     """
     with allure.step("Log in and verify all tabs are visible"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         _login(page)
         for tab in ["Search", "Results", "My Basket", "Preview Jobs", "Query Store", "Profile"]:
             expect(page.get_by_role("link", name=tab, exact=True)).to_be_visible()
@@ -154,9 +159,9 @@ def test_logout(page: Page):
         logout_button = page.get_by_role("button", name="Logout", exact=True)
         expect(logout_button).to_be_visible()
         logout_button.click()
-        page.wait_for_load_state("networkidle")
         if not page.url.startswith(frontend_url):
             page.wait_for_url(f"{frontend_url}**")
+        expect(page.get_by_role("button", name="Login", exact=True)).to_be_visible(timeout=30000)
 
     with allure.step("Verify restricted tabs are hidden, public tabs remain"):
         for tab in ["My Basket", "Preview Jobs", "Query Store", "Profile"]:
@@ -185,7 +190,7 @@ def test_csrf_cookie_set_after_login(page: Page):
     5. Assert XSRF-TOKEN is present and non-empty after login.
     """
     with allure.step("Navigate to frontend and assert XSRF-TOKEN cookie is absent"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         cookies = page.context.cookies()
         xsrf_before = [c for c in cookies if c["name"] == "XSRF-TOKEN"]
         assert len(xsrf_before) == 0, "XSRF-TOKEN should not be set before login"
@@ -216,7 +221,7 @@ def test_authenticated_basket_add(page: Page):
     8. Navigate to My Basket and assert the observation appears.
     """
     with allure.step("Log in, resolve source crab"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         _login(page)
         _resolve_crab_with_sdc_radius(page)
 
@@ -241,7 +246,6 @@ def test_authenticated_basket_add(page: Page):
         my_basket_link = page.get_by_role("link", name="My Basket", exact=True)
         expect(my_basket_link).to_be_visible()
         my_basket_link.click()
-        page.wait_for_load_state("networkidle")
         results_link = page.get_by_role("link", name="Results", exact=True)
         expect(results_link).to_be_visible()
         results_link.click()
@@ -257,13 +261,17 @@ def test_authenticated_basket_add(page: Page):
     with allure.step("Navigate to My Basket and verify observation appears"):
         my_basket_link = page.get_by_role("link", name="My Basket", exact=True)
         my_basket_link.click()
-        page.wait_for_load_state("networkidle")
         expect(page.get_by_text(re.compile(r"Obs\. id:"), exact=False).first).to_be_visible()
 
 
 @pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-3092")
 @allure.title("Object name search displays matching observations")
-def test_query_by_object_name(page: Page):
+@pytest.mark.parametrize(
+    "resolver_mode",
+    ["mocked", pytest.param("live", marks=pytest.mark.external)],
+    indirect=True,
+)
+def test_query_by_object_name(page: Page, resolver_mode):
     """Query observations by astronomical object name and verify results are shown.
 
     The SDC test table does not currently return rows within the default 5 deg
@@ -279,7 +287,7 @@ def test_query_by_object_name(page: Page):
     7. Assert no warning/error message is displayed.
     """
     with allure.step("Navigate to frontend and verify title"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
 
         logging.info(f"Page title: {page.title()}")
 
@@ -311,10 +319,8 @@ def test_query_by_object_name(page: Page):
         expect(search_button).to_be_enabled()
         search_button.click()
 
-        page.wait_for_load_state("networkidle")
-        page.wait_for_timeout(2000)
-
-        assert "/results" in page.url, "Expected to navigate to /results after search"
+        page.wait_for_url("**/results**")
+        expect(page.locator(".rdt_TableRow").first).to_be_visible(timeout=60000)
         expect(page.locator(".alert-warning")).to_have_count(0)
 
         fn = f"{SCREENSHOTS_DIR}/test_frontend_screenshot_3_search.png"
@@ -328,8 +334,12 @@ def test_query_by_object_name(page: Page):
 
 @pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-3092")
 @allure.title("Resolve coordinates for an object name via NED")
-@pytest.mark.skip(reason="NED service unavailable; re-enable when the service recovers.")
-def test_resolve_coordinates_by_ned(page: Page):
+@pytest.mark.parametrize(
+    "resolver_mode",
+    ["mocked", pytest.param("live", marks=pytest.mark.external)],
+    indirect=True,
+)
+def test_resolve_coordinates_by_ned(page: Page, resolver_mode):
     """Resolve coordinates for an object name via NED and verify both deg and hms/dms formats.
     Steps:
     1. Navigate to the frontend.
@@ -340,7 +350,7 @@ def test_resolve_coordinates_by_ned(page: Page):
     6. Assert hms/dms coordinates: RA matches "16 53 XX.x", Dec matches "+39 45 XX.x".
     """
     with allure.step("Navigate and select NED resolution"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         page.locator("#useSimbadCheck").uncheck()
         page.locator("#useNedCheck").check()
 
@@ -359,7 +369,6 @@ def test_resolve_coordinates_by_ned(page: Page):
 
     with allure.step("Switch to Equatorial (hms/dms) and assert format"):
         page.get_by_role("button", name=re.compile(r"Equatorial.*hms")).click()
-        page.wait_for_load_state("networkidle")
         expect(coord1_input).to_have_value(re.compile(r"^16 53 [\d.]+"))
         expect(coord2_input).to_have_value(re.compile(r"^\+39 45 [\d.]+"))
 
@@ -377,7 +386,7 @@ def test_query_by_sky_coordinates(page: Page):
     5. Assert at least one `.rdt_TableRow` is rendered (results table populated).
     """
     with allure.step("Navigate and enter sky coordinates (RA=83.63, Dec=22.01, radius=3)"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         page.locator("#coord1Input").fill("83.63")
         page.locator("#coord2Input").fill("22.01")
         page.locator("#radiusInput").fill("40")
@@ -386,7 +395,6 @@ def test_query_by_sky_coordinates(page: Page):
         search_button = page.get_by_role("button", name="Search", exact=True)
         expect(search_button).to_be_enabled()
         search_button.click()
-        page.wait_for_load_state("networkidle")
         try:
             page.wait_for_url("**/results**", timeout=10000)
         except Exception:
@@ -413,7 +421,7 @@ def test_no_results_warning(page: Page):
     with allure.step(
         "Navigate and enter coordinates with no observations (RA=0, Dec=0, radius=0.01)"
     ):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         page.locator("#coord1Input").fill("0")
         page.locator("#coord2Input").fill("0")
         page.locator("#radiusInput").fill("0.01")
@@ -422,7 +430,6 @@ def test_no_results_warning(page: Page):
         search_button = page.get_by_role("button", name="Search", exact=True)
         expect(search_button).to_be_enabled()
         search_button.click()
-        page.wait_for_load_state("networkidle")
         alert = page.locator(".alert-warning")
         expect(alert).to_be_visible()
         expect(alert).to_contain_text("No results were found for the given search criteria.")
@@ -434,7 +441,7 @@ def test_no_results_warning(page: Page):
 def test_download_file(page: Page, mock_dcache, tmp_path: Path):
     """Download a selected observation through local IAM and mock dCache."""
     with allure.step("Log in through IAM"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         _login(page)
 
     with allure.step("Search the synthetic catalogue around RA=83.63, Dec=22.01"):
@@ -501,14 +508,14 @@ def test_view_user_profile(page: Page):
     5. Assert the user's email "sdc@test.example" is displayed.
     """
     with allure.step("Navigate and log in"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         _login(page)
 
     with allure.step("Click Profile and verify user info"):
         profile_link = page.get_by_role("link", name="Profile", exact=True)
         expect(profile_link).to_be_visible()
         profile_link.click()
-        page.wait_for_load_state("networkidle")
+        expect(page.locator(".card-body")).to_be_visible()
         fn = f"{SCREENSHOTS_DIR}/test_profile.png"
         s = page.screenshot(path=fn)
         allure.attach(
@@ -527,7 +534,7 @@ def test_view_user_profile(page: Page):
 def test_download_file_without_login(page: Page, mock_dcache):
     """Verify that the UI and download relay reject an unauthenticated user."""
     with allure.step("Search the synthetic catalogue without logging in"):
-        page.goto(frontend_url, wait_until="networkidle")
+        _open_frontend(page)
         page.locator("#coord1Input").fill("83.63")
         page.locator("#coord2Input").fill("22.01")
         page.locator("#radiusInput").fill("5")
