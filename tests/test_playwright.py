@@ -138,7 +138,7 @@ def test_logout(page: Page):
     Steps:
     1. Log in.
     2. Assert all tabs are visible after login.
-    3. Click the Logout button.
+    3. Click Logout, wait for IAM logout, and return to the frontend if needed.
     4. Assert restricted tabs (My Basket, Preview Jobs, etc.) are hidden.
     5. Assert public tabs (Search, Results) remain visible.
     """
@@ -155,12 +155,16 @@ def test_logout(page: Page):
             attachment_type=allure.attachment_type.PNG,
         )
 
-    with allure.step("Click Logout and wait for redirect"):
+    with allure.step("Complete IAM logout and return to frontend"):
         logout_button = page.get_by_role("button", name="Logout", exact=True)
         expect(logout_button).to_be_visible()
-        logout_button.click()
+        with page.expect_navigation(wait_until="domcontentloaded", timeout=60000):
+            logout_button.click()
         if not page.url.startswith(frontend_url):
-            page.wait_for_url(f"{frontend_url}**")
+            # IAM 1.14 ends its logout flow at the login page without redirecting back.
+            expect(page).to_have_url(re.compile(r"/login\?logout(?:&|$)"))
+            expect(page.locator("#username")).to_be_visible()
+            _open_frontend(page)
         expect(page.get_by_role("button", name="Login", exact=True)).to_be_visible(timeout=30000)
 
     with allure.step("Verify restricted tabs are hidden, public tabs remain"):

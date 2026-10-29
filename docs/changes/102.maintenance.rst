@@ -1,0 +1,1 @@
+Upgrade the Indigo IAM chart to v0.2.0 and route CI login traffic through its nginx TLS frontend.
