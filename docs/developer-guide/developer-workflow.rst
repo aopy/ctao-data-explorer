@@ -57,7 +57,20 @@ See :doc:`deployment/local` for cluster setup, then run:
 
 .. code-block:: bash
 
-    pytest tests/test_playwright.py
+    uv run --locked --extra test pytest tests/test_playwright.py --browser=firefox -m "not external"
+
+Routine tests use fixed SIMBAD/NED responses. To exercise live resolvers against
+staging, select the variants marked external:
+
+.. code-block:: bash
+
+    FRONTEND_URL=https://<staging-host> uv run --locked --extra test pytest tests/test_playwright.py --browser=firefox -m external
+
+The deployed backend must use live resolvers and have suitable catalogue data
+for the object-search test. Aladin and external fonts remain blocked in both
+modes; this suite does not test sky-map rendering.
+Helm tests select live variants when dev.allow_external=true and isolated
+variants otherwise. An unfiltered direct pytest invocation runs both variants.
 
 To add or debug tests, use the Playwright code generator or follow the
 `Playwright documentation <https://playwright.dev/python/docs/codegen>`_.
