@@ -288,7 +288,7 @@ def test_query_by_object_name(page: Page, resolver_mode):
     4. Assert coordinates are populated after resolution.
     5. Click Search.
     6. Assert the URL navigates to the /results page.
-    7. Assert no warning/error message is displayed.
+    7. Assert no unexpected warning is displayed.
     """
     with allure.step("Navigate to frontend and verify title"):
         _open_frontend(page)
@@ -325,7 +325,11 @@ def test_query_by_object_name(page: Page, resolver_mode):
 
         page.wait_for_url("**/results**")
         expect(page.locator(".rdt_TableRow").first).to_be_visible(timeout=60000)
-        expect(page.locator(".alert-warning")).to_have_count(0)
+        expect(
+            page.locator(".alert-warning").filter(
+                has_not_text=re.compile(r"^Sky viewer temporarily disabled\.$")
+            )
+        ).to_have_count(0)
 
         fn = f"{SCREENSHOTS_DIR}/test_frontend_screenshot_3_search.png"
         s = page.screenshot(path=fn)
@@ -434,7 +438,9 @@ def test_no_results_warning(page: Page):
         search_button = page.get_by_role("button", name="Search", exact=True)
         expect(search_button).to_be_enabled()
         search_button.click()
-        alert = page.locator(".alert-warning")
+        alert = page.locator(".alert-warning").filter(
+            has_text="No results were found for the given search criteria."
+        )
         expect(alert).to_be_visible()
         expect(alert).to_contain_text("No results were found for the given search criteria.")
 

@@ -133,7 +133,6 @@ const AladinLiteViewer = ({ overlays = [], selectedIds = [], onSelectIds = () =>
     let isMounted = true;
 
     if (!window.A || !window.A.init) {
-      console.error('Aladin Lite v3 not loaded.');
       return;
     }
 
@@ -475,6 +474,11 @@ const AladinLiteViewer = ({ overlays = [], selectedIds = [], onSelectIds = () =>
           position: "relative",
         }}
       >
+        {(!window.A || !window.A.init) && (
+          <div className="alert alert-warning" role="alert">
+            Sky viewer temporarily disabled.
+          </div>
+        )}
         <div
           className="aladin-lite-container"
           style={{
