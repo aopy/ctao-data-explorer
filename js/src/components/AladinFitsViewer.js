@@ -23,7 +23,7 @@ export default function AladinFitsViewer({
 
     const A = window.A;
     if (!A) {
-      setErr("Aladin Lite is not loaded (window.A missing).");
+      setErr("Sky viewer temporarily disabled.");
       return;
     }
 
@@ -93,7 +93,7 @@ export default function AladinFitsViewer({
 
   return (
     <div>
-      {err && <div className="alert alert-warning mb-2">FITS viewer: {err}</div>}
+      {err && <div className="alert alert-warning mb-2" role="alert">{err}</div>}
       <div
         id={divId}
         style={{

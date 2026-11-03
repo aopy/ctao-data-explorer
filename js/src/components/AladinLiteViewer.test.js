@@ -60,6 +60,14 @@ afterEach(() => {
 });
 
 describe("AladinLiteViewer", () => {
+  test("shows a warning when Aladin is unavailable", () => {
+    delete window.A;
+    const { getByRole } = render(<AladinLiteViewer />);
+
+    expect(getByRole("alert")).toHaveTextContent("Sky viewer temporarily disabled.");
+    expect(mockAladin.addCatalog).not.toHaveBeenCalled();
+  });
+
   test("groups observations at the same sky position", async () => {
     render(
       <AladinLiteViewer
