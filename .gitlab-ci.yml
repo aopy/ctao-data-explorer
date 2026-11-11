@@ -1,6 +1,6 @@
 include:
   - project: cta-computing/common/aiv-toolkit
-    ref: 8121c3afb22de77be6db7ad85c3578a06bef3c7b
+    ref: 5be53c468f49ad1793dedf435e68fc7a0c53326a
     file: ci-functions.yml
   - aiv-config.yml
 
@@ -128,19 +128,6 @@ list-images:
       make report-helm-images CHART_IMAGE_LIST=./cluster-image-list.txt HELM=helm
       CHART_EXTRA_VALUES="-f $CHART_VALUES --set
       auth.image.tag=$DOCKER_TAG,backend.image.tag=$DOCKER_TAG,download.image.tag=$DOCKER_TAG,frontend.image.tag=$DOCKER_TAG,mockTap.image.tag=$DOCKER_TAG"
-
-scan-all-images:
-  stage: tests
-  image: harbor.cta-observatory.org/proxy_cache/aquasec/trivy:latest
-  needs:
-    - build
-    - git-info
-    - list-images
-  script:
-    - |
-      for image in $(cat ./cluster-image-list.txt); do
-        trivy image --scanners vuln,misconfig --severity CRITICAL --exit-code 0 "$image"
-      done
 
 build-docs:
   rules:
