@@ -129,6 +129,12 @@ list-images:
       CHART_EXTRA_VALUES="-f $CHART_VALUES --set
       auth.image.tag=$DOCKER_TAG,backend.image.tag=$DOCKER_TAG,download.image.tag=$DOCKER_TAG,frontend.image.tag=$DOCKER_TAG,mockTap.image.tag=$DOCKER_TAG"
 
+scan-all-images:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - !reference [.documentation-only, rules]
+
 build-docs:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
