@@ -228,3 +228,63 @@ kubectl exec -it deployment/my-release-ctao-data-explorer-backend -- sh
 ## License
 
 This project is licensed under the terms specified in the LICENSE file.
+
+## Internal web-bff evaluation (MR1)
+
+Browser authentication continues to use `auth_service`. The opt-in `bff` Helm
+subchart is pinned to `0.1.0-alpha.1` from CTAO Harbor. It has no ingress;
+`/api`, `/auth` and the frontend keep their existing destinations.
+
+Create two existing Secrets in the release namespace using your secret-management
+process. The BFF Secret must contain `IAM_CLIENT_ID`, `IAM_CLIENT_SECRET`,
+`MASTER_HMAC_KEY`, and `ADMIN_API_KEY`; the last two must be distinct, stable,
+non-placeholder values of at least 32 characters. The Redis Secret must contain
+`redis-password`. Never put their contents in command-line arguments.
+
+Use a private values file (excluded from Git and chart packages):
+
+```yaml
+bff:
+  enabled: true
+  secrets:
+    existingSecret: explorer-bff
+  config:
+    iamIssuerUri: https://iam.example.org
+    allowedOrigins: https://explorer.example.org
+    postLogoutRedirectUri: https://explorer.example.org/
+bffIntegration:
+  redisSecret: explorer-bff-redis
+```
+
+Every enabled render/upgrade **must** use `--post-renderer
+chart/bff-post-renderer.py`. It requires Python 3 and Mike Farah yq v4 (`YQ`,
+PATH, or `.toolkit/bin/yq`). For example:
+
+```sh
+.toolkit/bin/helm template explorer chart -f chart/values-private-bff.yaml \
+  --post-renderer chart/bff-post-renderer.py
+make test-bff-integration
+```
+
+The adapter mounts Spring routing configuration, injects Redis credentials by
+Secret reference, and adds a configuration checksum. Existing Secret rotation
+requires an explicit rollout restart. Configure `bff.imagePullSecrets` separately
+when Harbor requires authentication; parent image pull settings do not propagate.
+Do not enable the upstream ingress, NetworkPolicy, Redis or autoscaling.
+
+Only `/v1/dataaccess/**` and, when download is enabled, `/v1/download/**` are
+configured; both require a BFF session. They map to backend `/api/**` and download
+`/api/v1/**`, respectively. Requests retain their query strings. The dedicated
+Redis stores disposable sessions; restarting it ends sessions and does not touch
+the API cache Redis or PostgreSQL.
+
+NetworkPolicies permit namespace-local evaluation clients on application port
+8080, DNS, the two API ports, dedicated Redis, and HTTPS IAM. Narrow
+`bffIntegration.iamCIDRs` for your infrastructure. Management port 8081 is not
+exposed to peer pods; verify kubelet probes and CNI enforcement in deployment.
+
+This is not a browser cutover yet or production configuration. Private IAM CA trust,
+production TLS Redis, deployment-tool wiring and live validation will follow.
+A private CA requires a JVM trust store, not Python `SSL_CERT_FILE`. Before cutover,
+verify upstream cookie stripping and token/session sharing, then pin the tested
+release.
