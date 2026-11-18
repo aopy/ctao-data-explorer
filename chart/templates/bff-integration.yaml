@@ -1,0 +1,129 @@
+{{- if .Values.bff.enabled }}
+{{- if or .Values.bff.ingress.enabled .Values.bff.redis.enabled .Values.bff.autoscaling.enabled .Values.bff.networkPolicy.enabled }}
+{{- fail "BFF ingress, upstream Redis, autoscaling and upstream NetworkPolicy must remain disabled" }}
+{{- end }}
+{{- $secret := required "bff.secrets.existingSecret is required" .Values.bff.secrets.existingSecret }}
+{{- $redisSecret := required "bffIntegration.redisSecret is required" .Values.bffIntegration.redisSecret }}
+{{- $issuer := required "bff.config.iamIssuerUri is required" .Values.bff.config.iamIssuerUri }}
+{{- $origin := required "bff.config.allowedOrigins is required" .Values.bff.config.allowedOrigins }}
+{{- $logout := required "bff.config.postLogoutRedirectUri is required" .Values.bff.config.postLogoutRedirectUri }}
+{{- $name := include "ctao-data-explorer.fullname" . }}
+{{- $bffName := include "web-bff.fullname" .Subcharts.bff }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-bff-integration
+  annotations:
+    explorer.ctao.org/bff-adapter: {{ dict "name" $bffName "container" "bff" "redisHost" (printf "%s-bff-redis" $name) "redisSecret" $redisSecret | toJson | quote }}
+data:
+  application.yaml: |
+    spring:
+      cloud:
+        gateway:
+          server:
+            webmvc:
+              routes:
+                - id: explorer-dataaccess
+                  uri: http://{{ $name }}-backend:{{ .Values.backend.service.port }}
+                  predicates:
+                    - Path=/v1/dataaccess/**
+                  filters:
+                    - TokenRelay=
+                    - StripPrefix=2
+                    - PrefixPath=/api
+                {{- if .Values.download.enabled }}
+                - id: explorer-download
+                  uri: http://{{ $name }}-download:{{ .Values.download.service.port }}
+                  predicates:
+                    - Path=/v1/download/**
+                  filters:
+                    - TokenRelay=
+                    - StripPrefix=2
+                    - PrefixPath=/api/v1
+                {{- end }}
+    bff:
+      security:
+        public-paths:
+          - /auth/login
+          - /auth/session
+          - /error
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-bff-redis
+spec:
+  selector:
+    explorer.ctao.org/component: bff-redis
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - port: 6379
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-bff-redis
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      explorer.ctao.org/component: bff-redis
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        explorer.ctao.org/component: bff-redis
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: {{ .Values.bffIntegration.redisImage | quote }}
+          command: ["sh", "-ec"]
+          args:
+            - 'exec redis-server --save "" --appendonly no --requirepass "$REDIS_PASSWORD"'
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $redisSecret }}
+                  key: redis-password
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          readinessProbe:
+            exec:
+              command: [sh, -ec, 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+          livenessProbe:
+            exec:
+              command: [sh, -ec, 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+{{- end }}

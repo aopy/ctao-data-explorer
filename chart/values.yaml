@@ -379,3 +379,35 @@ tolerations: []
 
 # Affinity
 affinity: {}
+
+# Internal evaluation only: browser authentication still uses auth_service.
+bff:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: harbor.cta-observatory.org/aai/web-bff
+  ingress:
+    enabled: false
+  redis:
+    enabled: false
+  networkPolicy:
+    enabled: false
+  autoscaling:
+    enabled: false
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  secrets:
+    existingSecret: ""
+  config:
+    iamIssuerUri: ""
+    allowedOrigins: ""
+    postLogoutRedirectUri: ""
+
+bffIntegration:
+  # Secret containing redis-password; independent of API cache Redis.
+  redisSecret: ""
+  redisImage: harbor.cta-observatory.org/proxy_cache/redis:8.10.0-alpine
+  # Restrict these to IAM addresses in the target infrastructure.
+  iamCIDRs:
+    - 0.0.0.0/0

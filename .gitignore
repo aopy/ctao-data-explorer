@@ -116,3 +116,6 @@ scripts/
 AGENTS.md
 .agents/
 skills-lock.json
+
+chart/values-private*.yaml
+!chart/Chart.lock

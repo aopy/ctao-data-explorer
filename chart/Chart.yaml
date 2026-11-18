@@ -26,3 +26,9 @@ dependencies:
     condition: gcert-issuer.enabled
     version: v0.2.0
     repository: oci://harbor.cta-observatory.org/common
+
+  - name: web-bff
+    alias: bff
+    condition: bff.enabled
+    version: 0.1.0-alpha.1
+    repository: oci://harbor.cta-observatory.org/aai/charts
