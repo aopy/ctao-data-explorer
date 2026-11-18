@@ -34,7 +34,9 @@ def adapt(resources):
     integrations = [r for r in resources if MARKER in r.get("metadata", {}).get("annotations", {})]
     if not integrations:
         if any(
-            r.get("metadata", {}).get("labels", {}).get("helm.sh/chart") == "bff-0.1.0-alpha.1"
+            str(r.get("metadata", {}).get("labels", {}).get("helm.sh/chart", "")).startswith(
+                "web-bff-"
+            )
             for r in resources
         ):
             raise ValueError("Missing BFF integration configuration")

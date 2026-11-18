@@ -1,5 +1,6 @@
 """Render the real pinned chart without contacting a cluster."""
 
+import importlib.util
 import json
 import subprocess
 import tarfile
@@ -195,3 +196,43 @@ def test_invalid_settings_fail(override):
     with allure.step("Reject unsafe or incomplete BFF configuration"):
         with pytest.raises(subprocess.CalledProcessError):
             render(*ENABLED, "--set", override)
+
+
+def test_missing_integration_configmap_fails():
+    with allure.step("Unadapted BFF resources are rejected instead of passed through"):
+        spec = importlib.util.spec_from_file_location(
+            "bff_post_renderer", ROOT / "chart/bff-post-renderer.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        bff = {"metadata": {"labels": {"helm.sh/chart": "web-bff-0.1.0-alpha.1"}}}
+        with pytest.raises(ValueError, match="Missing BFF integration"):
+            module.adapt([bff])
+        other = {"metadata": {"labels": {"helm.sh/chart": "other-1.0.0"}}}
+        assert module.adapt([other]) == [other]
+
+
+def test_standalone_subchart_render_fails():
+    with allure.step("Rendering the BFF subchart without the integration ConfigMap is rejected"):
+        result = subprocess.run(
+            [
+                str(HELM),
+                "template",
+                "test",
+                str(next((ROOT / "chart/charts").glob("web-bff-*.tgz"))),
+                "--post-renderer",
+                str(ROOT / "chart/bff-post-renderer.py"),
+                "--set",
+                "secrets.existingSecret=test-bff",
+                "--set",
+                "config.iamIssuerUri=https://iam.example.org",
+                "--set",
+                "config.allowedOrigins=https://explorer.example.org",
+                "--set",
+                "config.postLogoutRedirectUri=https://explorer.example.org",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode != 0
+        assert "Missing BFF integration configuration" in result.stderr
