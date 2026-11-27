@@ -267,6 +267,21 @@ async def test_lfn_resolver_maps_configured_prefix(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_script_endpoint_removed(client, app):
+    response = await client.post(
+        "/api/v1/download-script",
+        headers={"Authorization": "Bearer USER-TOKEN"},
+        json={"files": ["lfn:/data/test.fits"]},
+    )
+    assert response.status_code == 404
+    paths = app.openapi()["paths"]
+    assert "/api/v1/download-script" not in paths
+    assert "/api/v1/signed-urls" in paths
+    assert "/v1/downloads" in paths
+    assert "/api/v1/downloads" not in paths
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("authorization", [None, "Basic abc", "Bearer", "Bearer   "])
 async def test_download_cookies_cannot_replace_bearer(client, authorization):
     with allure.step("Download preparation rejects cookies without a bearer credential"):

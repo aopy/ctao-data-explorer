@@ -13,6 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from auth_service.config import get_auth_settings
 from auth_service.redis_client import get_redis_pool
 from auth_service.routers.auth import auth_api_router
+from auth_service.routers.download_gateway import router as download_gateway_router
 from auth_service.routers.oidc import oidc_router
 from auth_service.routers.token_relay import router as token_relay_router
 
@@ -121,4 +122,6 @@ app.add_middleware(
 app.include_router(oidc_router, prefix=AUTH_PREFIX)
 app.include_router(auth_api_router, prefix=AUTH_PREFIX)
 # relay
+
+app.include_router(download_gateway_router)
 app.include_router(token_relay_router, prefix=AUTH_PREFIX)

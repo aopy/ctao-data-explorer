@@ -112,23 +112,27 @@ async def _resolve_input_file(
     return validate_storage_url(original, settings)
 
 
+def _resolution_error(original: str, exc: HTTPException) -> FileError:
+    detail = exc.detail
+    return FileError(
+        file=original,
+        code=_file_error_code_from_http_detail(detail),
+        message=str(detail.get("message") or "Invalid download request")
+        if isinstance(detail, dict)
+        else str(detail),
+        status_code=exc.status_code,
+    )
+
+
 async def _tokenise_one(
     *,
     original: str,
-    request: SignedUrlRequest,
+    storage_url: str,
     user_access_token: str,
     validity_seconds: int,
     settings: DownloadSettings,
-    resolver: LfnResolver,
 ) -> tuple[SignedUrlEntry | None, FileError | None]:
     try:
-        storage_url = await _resolve_input_file(
-            original=original,
-            request=request,
-            settings=settings,
-            resolver=resolver,
-        )
-
         scope = storage_scope_from_url(storage_url)
         audience = storage_audience_from_url(storage_url)
 
@@ -198,15 +202,6 @@ async def create_signed_urls(
     settings: DownloadSettings,
     status_store: RequestStatusStore,
 ) -> tuple[str, list[SignedUrlEntry], list[FileError], int, RequestStatus]:
-    if len(request.files) > settings.DOWNLOAD_MAX_FILES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "INVALID_REQUEST",
-                "message": "files array exceeds the configured maximum",
-            },
-        )
-
     validity_seconds = parse_iso_duration(
         request.validity or settings.DOWNLOAD_DEFAULT_VALIDITY,
         max_seconds=settings.DOWNLOAD_MAX_VALIDITY_SECONDS,
@@ -216,21 +211,41 @@ async def create_signed_urls(
     resolver = LfnResolver(settings)
     semaphore = asyncio.Semaphore(settings.DOWNLOAD_TOKEN_EXCHANGE_CONCURRENCY)
 
-    async def guarded(original: str) -> tuple[SignedUrlEntry | None, FileError | None]:
-        async with semaphore:
-            return await _tokenise_one(
+    # Deduplicate validated, resolved URLs, not just the user-supplied strings.
+    # An LFN and a direct URL may identify the same object. Keep the first reference
+    # for status/error reporting, and exchange exactly one token for that object.
+    resolved_files: dict[str, str] = {}
+    errors: list[FileError] = []
+    for original in dict.fromkeys(request.files):
+        try:
+            storage_url = await _resolve_input_file(
                 original=original,
                 request=request,
-                user_access_token=user_access_token,
-                validity_seconds=validity_seconds,
                 settings=settings,
                 resolver=resolver,
             )
+        except HTTPException as exc:
+            errors.append(_resolution_error(original, exc))
+        else:
+            resolved_files.setdefault(storage_url, original)
 
-    results = await asyncio.gather(*(guarded(file_) for file_ in request.files))
+    async def guarded(
+        storage_url: str, original: str
+    ) -> tuple[SignedUrlEntry | None, FileError | None]:
+        async with semaphore:
+            return await _tokenise_one(
+                original=original,
+                storage_url=storage_url,
+                user_access_token=user_access_token,
+                validity_seconds=validity_seconds,
+                settings=settings,
+            )
 
+    results = await asyncio.gather(
+        *(guarded(url, original) for url, original in resolved_files.items())
+    )
     signed_urls = [entry for entry, _error in results if entry is not None]
-    errors = [error for _entry, error in results if error is not None]
+    errors.extend(error for _entry, error in results if error is not None)
     token_exchange_count = len(signed_urls)
 
     if signed_urls and errors:

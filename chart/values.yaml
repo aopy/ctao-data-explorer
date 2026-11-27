@@ -202,7 +202,13 @@ download:
     clientId: ""
     clientSecret: ""
 
-  env: {}
+  # Secrets (Redis URL, encryption key, client secret) belong in the existing Secret.
+  env:
+    DOWNLOAD_IDLE_SECONDS: "86400"
+    DOWNLOAD_STORAGE_TOKEN_SECONDS: "300"
+    DOWNLOAD_CREATES_PER_MINUTE: "10"
+    DOWNLOAD_STARTS_PER_MINUTE: "120"
+    DOWNLOAD_TOKEN_EXCHANGE_CONCURRENCY: "10"
 
 # Frontend configuration
 frontend:
@@ -327,6 +333,14 @@ ingress:
   hosts:
     - host: chart-example.local
       paths:
+        - path: /v1/downloads
+          pathType: Prefix
+          backend: auth
+
+        - path: /.well-known/oauth-protected-resource
+          pathType: Exact
+          backend: auth
+
         - path: /api
           pathType: Prefix
           backend: backend

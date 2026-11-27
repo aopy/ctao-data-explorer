@@ -4,7 +4,7 @@ Architecture
 
 The React frontend uses a Portal backend for authentication, observation searches,
 basket management and download preparation. Data files are transferred directly
-from the intermediate DL3 storage system to the user's browser or local script.
+from the intermediate DL3 storage system to the user's browser or installed download package.
 
 Component overview
 ------------------
@@ -23,16 +23,18 @@ Components and responsibilities
 -------------------------------
 
 - **Frontend**: React (CRA), Axios, Bootstrap and map/chart widgets. It displays
-  search results and baskets, and saves downloaded files or generated scripts.
+  search results and baskets, and saves downloaded files or token-free manifests.
 - **Auth Service**: handles OpenID Connect login with CTAO IAM, server-side
   sessions and authenticated request forwarding. The relay is functionality of
-  this service.
+  this service. It also authenticates CLI bearer tokens at the download gateway.
 - **FastAPI backend**: provides public search and the authenticated basket API.
   PostgreSQL holds Portal application records, including users and baskets. Redis
   provides session storage and query caching.
 - **Download Service**: maps file references to allowed HTTPS storage URLs and
   exchanges user tokens for temporary storage tokens. It returns file descriptors
-  or a standalone Python download script.
+  for the legacy single-file flow. For bulk downloads it stores immutable snapshots,
+  exports token-free manifests, checks each file start and returns a short-lived
+  redirect to storage. Shared Redis holds snapshots and encrypted token caches.
 - **Metadata services**: the TAP Server exposes an ObsCore table queried through
   TAP/ADQL. The Metadata DB supplies observation metadata for ObsCore ingestion.
   It is distinct from the Portal's PostgreSQL application database. The ingestion
@@ -58,16 +60,22 @@ audience when ``OIDC_AUDIENCE`` is configured. Basket and history ownership uses
 the verified IAM ``sub``, rather than email or the browser session identifier.
 Existing mutation CSRF checks remain in place during the external BFF migration.
 
-Download preparation checks bearer header syntax and delegates token acceptance
-to IAM token exchange; IAM denial returns HTTP 403 without issuing storage
-credentials. The download status endpoint currently checks bearer syntax only
-and returns request metadata without tokens. Independent token validation and
+Single-file download preparation (``/api/v1/signed-urls``) checks bearer header
+syntax and delegates token acceptance to IAM token exchange; IAM denial returns
+HTTP 403 without issuing storage credentials. Its status endpoint
+(``/api/v1/signed-urls/{request_id}``) currently checks bearer syntax only and
+returns request metadata without tokens. Independent token validation and
 subject-based authorization for that endpoint remain a production hardening gap.
+The separate bulk-download snapshot API validates bearer identity and snapshot
+ownership.
 
 Downloads use a separate storage bearer token obtained through IAM token exchange.
-The browser receives it with the storage URL, or saves a script containing storage
-URLs and temporary tokens. During execution, the script contacts storage directly
-and does not call the Portal or refresh its tokens.
+The legacy single-file browser flow receives it with the storage URL. The bulk
+package authenticates independently using device authorization, retains a refresh
+credential locally, and requests each frozen file through the gateway. It removes
+its gateway bearer on the first redirect; file bytes then come directly from
+storage. The manifest contains no credentials. The diagrams on this page predate
+that package flow; :doc:`bulk-download` defines the authenticated manifest download implementation.
 
 See :doc:`download-flows` for login, cookie, token and data-transfer sequences,
 :doc:`bulk-download` for user instructions, and :doc:`standards` for the supported
