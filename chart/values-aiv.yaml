@@ -221,6 +221,12 @@ ingress:
   hosts:
     - host: ctao-data-explorer.test.example
       paths:
+        - path: /v1/downloads
+          pathType: Prefix
+          backend: auth
+        - path: /.well-known/oauth-protected-resource
+          pathType: Exact
+          backend: auth
         - path: /api
           pathType: Prefix
           backend: backend

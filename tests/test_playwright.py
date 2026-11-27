@@ -670,3 +670,111 @@ def test_query_by_target_of_opportunity():
     with allure.step("Verify results match the selected attribute"):
         pass
     pytest.skip("Placeholder: Target of Opportunity selection test is pending")
+
+
+@pytest.mark.download_workflow
+@allure.title("Bulk manifest exported from a basket downloads verified HTTPS fixture files")
+def test_bulk_download_export_and_execute(page: Page, manifest_download_fixture, tmp_path):
+    pytest.importorskip(
+        "sdc_download", reason="Install the sdc-download package for this cross-project test"
+    )
+    import json
+    import subprocess
+    import sys
+    import uuid
+
+    _open_frontend(page)
+    _login(page)
+    basket_name = f"bulk-e2e-{uuid.uuid4().hex[:10]}"
+    page.get_by_role("link", name="My Basket", exact=True).click()
+    page.get_by_placeholder("New basket name", exact=True).fill(basket_name)
+    with page.expect_response(
+        lambda response: (
+            response.url.endswith("/basket/groups") and response.request.method == "GET"
+        )
+    ):
+        page.get_by_role("button", name="Create", exact=True).click()
+    current_basket = page.get_by_role("textbox", name="Current basket name")
+    expect(current_basket).to_be_visible()
+    if current_basket.input_value() != basket_name:
+        page.get_by_text(basket_name, exact=True).click()
+    expect(page.get_by_role("textbox", name="Current basket name")).to_have_value(basket_name)
+    try:
+        page.get_by_role("link", name="Search", exact=True).click()
+        page.get_by_role("button", name="Observation Program", exact=False).click()
+        page.locator('#collapseObsProgram input[type="text"]').first.fill("SS_016")
+        page.get_by_role("button", name="Search", exact=True).click()
+        rows = page.locator(".rdt_TableRow")
+        expect(rows.nth(1)).to_be_visible(timeout=60000)
+        for index in range(2):
+            rows.nth(index).locator('input[type="checkbox"]').check()
+        with page.expect_response(
+            lambda response: (
+                "/basket/items/bulk" in response.url and response.request.method == "POST"
+            )
+        ) as added:
+            page.get_by_role("button", name="Add 2 selected", exact=True).click()
+        assert added.value.ok
+        page.get_by_role("link", name="My Basket", exact=True).click()
+        expect(page.get_by_role("textbox", name="Current basket name")).to_have_value(basket_name)
+        page.route("**/auth/downloads", manifest_download_fixture.create)
+        page.route("**/auth/downloads/*/manifest*", manifest_download_fixture.manifest)
+        page.get_by_role("button", name="Create download", exact=True).click()
+        with page.expect_download(timeout=60000) as exported:
+            page.get_by_role("button", name="Save manifest", exact=True).click()
+        download = exported.value
+        assert re.fullmatch(r"ctao-download-[a-f0-9]{32}\.ndjson", download.suggested_filename)
+        manifest = tmp_path / download.suggested_filename
+        download.save_as(manifest)
+        assert "fixture-storage" not in manifest.read_text()
+        output = tmp_path / "downloaded"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "sdc_download.cli.main",
+                str(manifest),
+                "--output-dir",
+                str(output),
+                "--gateway",
+                manifest_download_fixture.base,
+                "--non-interactive",
+                "--ca-file",
+                str(manifest_download_fixture.cert),
+            ],
+            env={
+                **os.environ,
+                "SDC_TOKEN": "fixture-user",
+                "NO_PROXY": "localhost,127.0.0.1",
+            },
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        for name, data in manifest_download_fixture.contents.items():
+            assert (output / name).read_bytes() == data
+        assert sorted(manifest_download_fixture.requests) == sorted(
+            (name, True) for name in manifest_download_fixture.contents
+        )
+        reports = list(output.glob("download-report-*.json"))
+        assert len(reports) == 1
+        report = json.loads(reports[0].read_text())
+        assert report["manifest"] == manifest.name
+        assert [item["status"] for item in report["results"]] == ["downloaded", "downloaded"]
+        assert {item["filename"] for item in report["results"]} == set(
+            manifest_download_fixture.contents
+        )
+        assert not list(output.glob(".sdc-*.part"))
+        for credential in ("fixture-storage", "fixture-user"):
+            assert credential not in reports[0].read_text() + result.stdout + result.stderr
+    finally:
+        page.unroute("**/auth/downloads", manifest_download_fixture.create)
+        page.unroute("**/auth/downloads/*/manifest*", manifest_download_fixture.manifest)
+        page.get_by_role("link", name="My Basket", exact=True).click()
+        expect(page.get_by_role("textbox", name="Current basket name")).to_have_value(basket_name)
+        page.get_by_role("button", name="Delete Basket", exact=True).click()
+        page.get_by_role("button", name="Yes, delete", exact=True).click()
+        expect(page.get_by_role("textbox", name="Current basket name")).not_to_have_value(
+            basket_name
+        )

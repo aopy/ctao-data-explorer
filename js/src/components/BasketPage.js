@@ -3,6 +3,7 @@ import { apiClient } from "../apiClients";
 import { AUTH_PREFIX, API_PREFIX } from "../index";
 import { mjdToDate, formatDateTimeStrings } from "./datetimeUtils";
 import QuickLookModal from "./QuickLookModal";
+import BasketDownloadButton from "./BasketDownloadButton";
 
 // helpers
 const asId = (v) => (v == null ? "" : String(v));
@@ -135,6 +136,7 @@ export default function BasketPage({
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [downloadFeedbackTarget, setDownloadFeedbackTarget] = useState(null);
 
   const [newGroupName, setNewGroupName] = useState("");
   const [editingGroupName, setEditingGroupName] = useState("");
@@ -408,8 +410,14 @@ export default function BasketPage({
               />
             </div>
 
-            <div className="d-flex align-items-center gap-2">
+            <div className="d-flex align-items-center gap-2 flex-wrap">
               <BasketTab obsIds={obsIdsForQuickLook} />
+              <BasketDownloadButton
+                basketId={activeGroup.id}
+                key={activeId}
+                items={itemsToShow}
+                feedbackTarget={downloadFeedbackTarget}
+              />
 
               <button
                 type="button"
@@ -426,6 +434,8 @@ export default function BasketPage({
               </button>
             </div>
           </div>
+
+          <div ref={setDownloadFeedbackTarget} />
 
           <div className="card-body p-0">
             {itemsToShow.length > 0 ? (

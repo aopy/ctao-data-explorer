@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import allure
 import pytest
 
+from tests.manifest_download_fixture import manifest_download_fixture  # noqa: F401
 from tests.mock_dcache import MockDCacheHandler
 
 

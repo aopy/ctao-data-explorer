@@ -191,6 +191,8 @@ combine-as-imports = true
 # FastAPI endpoints: allow Depends/Query/Body in defaults
 "api/**/*.py" = ["B008"]
 "auth_service/**/*.py" = ["B008"]
+"download_service/**/*.py" = ["B008"]
+"download_service/tests/**" = ["ARG", "S101", "E731"]
 
 "tests/**" = ["ARG", "S101", "ARG001", "ARG002"]
 "api/tests/**" = ["ARG", "S101", "ARG001", "ARG002"]
