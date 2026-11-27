@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import allure
+import httpx
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
@@ -262,3 +264,45 @@ async def test_lfn_resolver_maps_configured_prefix(monkeypatch):
     assert resolved == (
         "https://webdav-cta.pic.es:8454/CTAO/Open-SDC/data/CTAO-N/events_5000000001.fits"
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("authorization", [None, "Basic abc", "Bearer", "Bearer   "])
+async def test_download_cookies_cannot_replace_bearer(client, authorization):
+    with allure.step("Download preparation rejects cookies without a bearer credential"):
+        client.cookies.set("ctao_session_main", "opaque-session")
+        client.cookies.set("__Host-ctao_session", "opaque-bff-session")
+        response = await client.post(
+            "/api/v1/signed-urls",
+            headers={} if authorization is None else {"Authorization": authorization},
+            json={"files": ["https://globe-door.ifh.de:2880/file.dat"]},
+        )
+        assert response.status_code == 401
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("iam_status", [400, 401, 403])
+async def test_download_rejects_iam_denied_token(client, monkeypatch, iam_status):
+    with allure.step("IAM rejection produces no storage credential"):
+
+        def deny_exchange(request):
+            assert request.url == "https://iam.example/token"
+            assert b"subject_token=REJECTED-TOKEN" in request.content
+            return Response(iam_status, json={"error": "invalid_grant"})
+
+        original_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            httpx,
+            "AsyncClient",
+            lambda **options: original_client(
+                transport=httpx.MockTransport(deny_exchange), **options
+            ),
+        )
+        response = await client.post(
+            "/api/v1/signed-urls",
+            headers={"Authorization": "Bearer REJECTED-TOKEN"},
+            json={"files": ["https://globe-door.ifh.de:2880/file.dat"]},
+        )
+        assert response.status_code == 403
+        assert response.json()["detail"]["error"] == "AUTHORIZATION_DENIED"
+        assert "signed_urls" not in response.json()
