@@ -52,6 +52,18 @@ Public searches do not require a user bearer token. Private basket requests go
 through the Auth Service; the backend checks identity and ownership and validates
 XSRF cookie/header pairs on basket mutations.
 
+The API accepts bearer credentials independently of a BFF session cookie. It
+checks the JWT signature, issuer, required expiry and nonempty subject, plus
+audience when ``OIDC_AUDIENCE`` is configured. Basket and history ownership uses
+the verified IAM ``sub``, rather than email or the browser session identifier.
+Existing mutation CSRF checks remain in place during the external BFF migration.
+
+Download preparation checks bearer header syntax and delegates token acceptance
+to IAM token exchange; IAM denial returns HTTP 403 without issuing storage
+credentials. The download status endpoint currently checks bearer syntax only
+and returns request metadata without tokens. Independent token validation and
+subject-based authorization for that endpoint remain a production hardening gap.
+
 Downloads use a separate storage bearer token obtained through IAM token exchange.
 The browser receives it with the storage URL, or saves a script containing storage
 URLs and temporary tokens. During execution, the script contacts storage directly

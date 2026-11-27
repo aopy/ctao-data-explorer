@@ -117,12 +117,13 @@ class JwtVerifier:
                 algorithms=["RS256", "ES256", "RS512"],
                 audience=s.OIDC_AUDIENCE,
                 options={
+                    "require": ["exp"],
                     "verify_aud": bool(s.OIDC_AUDIENCE),
                     "verify_iss": False,
                 },
                 leeway=s.OIDC_CLOCK_SKEW_SECONDS,
             )
-        except jwt.PyJWTError as err:
+        except (jwt.PyJWTError, TypeError) as err:
             logger.warning("JWT decode failed: %s", repr(err))
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
