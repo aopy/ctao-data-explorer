@@ -1,22 +1,32 @@
 {{- if .Values.bff.enabled }}
-{{- if or .Values.bff.ingress.enabled .Values.bff.redis.enabled .Values.bff.autoscaling.enabled .Values.bff.networkPolicy.enabled }}
-{{- fail "BFF ingress, upstream Redis, autoscaling and upstream NetworkPolicy must remain disabled" }}
+{{- if or .Values.bff.ingress.enabled .Values.bff.redis.enabled .Values.bff.autoscaling.enabled }}
+{{- fail "BFF ingress, upstream Redis and autoscaling must remain disabled" }}
 {{- end }}
 {{- $secret := required "bff.secrets.existingSecret is required" .Values.bff.secrets.existingSecret }}
-{{- $redisSecret := required "bffIntegration.redisSecret is required" .Values.bffIntegration.redisSecret }}
 {{- $issuer := required "bff.config.iamIssuerUri is required" .Values.bff.config.iamIssuerUri }}
 {{- $origin := required "bff.config.allowedOrigins is required" .Values.bff.config.allowedOrigins }}
 {{- $logout := required "bff.config.postLogoutRedirectUri is required" .Values.bff.config.postLogoutRedirectUri }}
+{{- $routes := required "bffIntegration.routesConfigMap is required" .Values.bffIntegration.routesConfigMap }}
+{{- if not (contains (printf "%q" $routes) (toJson .Values.bff.extraVolumes)) }}
+{{- fail "bff.extraVolumes must mount the ConfigMap named by bffIntegration.routesConfigMap" }}
+{{- end }}
+{{- if .Values.nameOverride }}
+{{- fail "nameOverride is not supported with the BFF: its NetworkPolicy selects pods by chart name" }}
+{{- end }}
 {{- $name := include "ctao-data-explorer.fullname" . }}
-{{- $bffName := include "web-bff.fullname" .Subcharts.bff }}
+{{- $bundled := .Values.bffIntegration.bundledRedis }}
+{{- if and (not $bundled) (eq .Values.bff.config.redisHost "explorer-bff-redis") }}
+{{- fail "bff.config.redisHost must name the external Redis when bffIntegration.bundledRedis is false" }}
+{{- end }}
+{{- if and (not $bundled) (ne (toString .Values.bff.config.redisSsl) "true") }}
+{{- fail "bff.config.redisSsl must be true for an external Redis" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ $name }}-bff-integration
-  annotations:
-    explorer.ctao.org/bff-adapter: {{ dict "name" $bffName "container" "bff" "redisHost" (printf "%s-bff-redis" $name) "redisSecret" $redisSecret | toJson | quote }}
+  name: {{ $routes }}
 data:
-  application.yaml: |
+  application.yml: |
     spring:
       cloud:
         gateway:
@@ -28,30 +38,35 @@ data:
                   predicates:
                     - Path=/v1/dataaccess/**
                   filters:
+                    - RequireLogin=
+                    - ApiRateLimit=
                     - TokenRelay=
                     - StripPrefix=2
                     - PrefixPath=/api
                 {{- if .Values.download.enabled }}
+                - id: explorer-download-snapshots
+                  uri: http://{{ $name }}-download:{{ .Values.download.service.port }}
+                  predicates:
+                    - Path=/v1/downloads/**
+                  filters:
+                    - RequireLogin=
+                    - TokenRelay=
                 - id: explorer-download
                   uri: http://{{ $name }}-download:{{ .Values.download.service.port }}
                   predicates:
                     - Path=/v1/download/**
                   filters:
+                    - RequireLogin=
                     - TokenRelay=
                     - StripPrefix=2
                     - PrefixPath=/api/v1
                 {{- end }}
-    bff:
-      security:
-        public-paths:
-          - /auth/login
-          - /auth/session
-          - /error
+{{- if $bundled }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ $name }}-bff-redis
+  name: {{ .Values.bff.config.redisHost }}
 spec:
   selector:
     explorer.ctao.org/component: bff-redis
@@ -99,8 +114,8 @@ spec:
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ $redisSecret }}
-                  key: redis-password
+                  name: {{ $secret }}
+                  key: REDIS_PASSWORD
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
@@ -126,4 +141,5 @@ spec:
       volumes:
         - name: data
           emptyDir: {}
+{{- end }}
 {{- end }}

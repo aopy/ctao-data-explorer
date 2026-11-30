@@ -395,6 +395,9 @@ tolerations: []
 affinity: {}
 
 # Internal evaluation only: browser authentication still uses auth_service.
+# The Secret must hold IAM_CLIENT_ID, IAM_CLIENT_SECRET, MASTER_HMAC_KEY, ADMIN_API_KEY and
+# REDIS_PASSWORD. Names below are fixed because Helm does not template subchart values; keep
+# the routes ConfigMap name equal in bffIntegration.routesConfigMap and bff.extraVolumes.
 bff:
   enabled: false
   replicaCount: 1
@@ -403,8 +406,6 @@ bff:
   ingress:
     enabled: false
   redis:
-    enabled: false
-  networkPolicy:
     enabled: false
   autoscaling:
     enabled: false
@@ -417,11 +418,47 @@ bff:
     iamIssuerUri: ""
     allowedOrigins: ""
     postLogoutRedirectUri: ""
+    # Service of the bundled session Redis, or the external host.
+    redisHost: explorer-bff-redis
+    redisSsl: "false"
+  extraVolumes:
+    - name: routes
+      configMap:
+        name: explorer-bff-routes
+  extraVolumeMounts:
+    - name: routes
+      mountPath: /app/config
+      readOnly: true
+  networkPolicy:
+    enabled: true
+    # Set to the node CIDR of the cluster.
+    kubeletCIDR: 10.0.0.0/8
+    redisEgress:
+      to:
+        - podSelector:
+            matchLabels:
+              explorer.ctao.org/component: bff-redis
+    # Pod labels and ports must match the chart name and the targetPort values of
+    # backend and download; a test enforces the ports.
+    upstreamEgress:
+      backend:
+        to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: ctao-data-explorer
+                app.kubernetes.io/component: backend
+        port: 8000
+      download:
+        to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: ctao-data-explorer
+                app.kubernetes.io/component: download
+        port: 8002
 
 bffIntegration:
-  # Secret containing redis-password; independent of API cache Redis.
-  redisSecret: ""
+  routesConfigMap: explorer-bff-routes
+  # Dedicated session Redis. Disable for a managed TLS Redis and set
+  # bff.config.redisHost, bff.config.redisSsl and bff.networkPolicy.redisEgress.
+  bundledRedis: true
   redisImage: harbor.cta-observatory.org/proxy_cache/redis:8.10.0-alpine
-  # Restrict these to IAM addresses in the target infrastructure.
-  iamCIDRs:
-    - 0.0.0.0/0

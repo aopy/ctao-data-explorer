@@ -229,17 +229,19 @@ kubectl exec -it deployment/my-release-ctao-data-explorer-backend -- sh
 
 This project is licensed under the terms specified in the LICENSE file.
 
-## Internal web-bff evaluation (MR1)
+## Internal web-bff evaluation
 
 Browser authentication continues to use `auth_service`. The opt-in `bff` Helm
-subchart is pinned to `0.1.0-alpha.1` from CTAO Harbor. It has no ingress;
-`/api`, `/auth` and the frontend keep their existing destinations.
+subchart is pinned to `1.0.0-rc.1` from CTAO Harbor. It has no ingress;
+`/api`, `/auth` and the frontend keep their existing destinations. No post-renderer
+is needed: everything is set through values.
 
-Create two existing Secrets in the release namespace using your secret-management
-process. The BFF Secret must contain `IAM_CLIENT_ID`, `IAM_CLIENT_SECRET`,
-`MASTER_HMAC_KEY`, and `ADMIN_API_KEY`; the last two must be distinct, stable,
-non-placeholder values of at least 32 characters. The Redis Secret must contain
-`redis-password`. Never put their contents in command-line arguments.
+Create one Secret in the release namespace with your secret-management process.
+It must contain `IAM_CLIENT_ID`, `IAM_CLIENT_SECRET`, `MASTER_HMAC_KEY`,
+`ADMIN_API_KEY` and `REDIS_PASSWORD`. Earlier values used `bffIntegration.redisSecret`
+with a `redis-password` key; move that password into `REDIS_PASSWORD` of this Secret. The HMAC and admin keys must be distinct,
+stable values of at least 32 characters. Never put their contents in
+command-line arguments.
 
 Use a private values file (excluded from Git and chart packages):
 
@@ -252,39 +254,117 @@ bff:
     iamIssuerUri: https://iam.example.org
     allowedOrigins: https://explorer.example.org
     postLogoutRedirectUri: https://explorer.example.org/
+  networkPolicy:
+    kubeletCIDR: 10.20.0.0/16   # node CIDR of the cluster
+```
+
+Configure `bff.imagePullSecrets` separately when Harbor requires authentication;
+parent image pull settings do not propagate. Do not enable the upstream ingress,
+Redis or autoscaling. `nameOverride` is not supported while the BFF is enabled.
+
+### Routes
+
+The chart renders the routes file into the ConfigMap `bffIntegration.routesConfigMap`
+(`explorer-bff-routes`) and mounts it at `/app/config` through `bff.extraVolumes`.
+Helm cannot template subchart values, so the ConfigMap name appears in both
+values and the render fails if they differ; override both to run several releases
+in one namespace.
+
+Every route has `RequireLogin=` and `TokenRelay=`; a route without
+`RequireLogin=` would be open. Only the data access route has `ApiRateLimit=`
+(100 requests per minute per user and pod by default), so per-file download
+requests are not throttled. `/v1/dataaccess/**` maps to backend
+`/api/**`. With download enabled, `/v1/downloads/**` maps unchanged to the
+download service and `/v1/download/**` maps to `/api/v1/**`. The BFF checks the
+CSRF token before relaying, and drops its session cookie and any browser
+`Authorization` header.
+
+The BFF reads the routes file and Secret only at start. After changing either,
+run `kubectl -n <namespace> rollout restart deployment/<release>-bff`.
+
+### Redis
+
+By default a dedicated, password-protected Redis (`explorer-bff-redis`) stores the
+sessions, isolated by NetworkPolicy from the API cache Redis and PostgreSQL.
+Restarting it ends sessions and nothing else.
+
+For production use a managed Redis over TLS:
+
+```yaml
 bffIntegration:
-  redisSecret: explorer-bff-redis
+  bundledRedis: false
+bff:
+  config:
+    redisHost: redis.example.org
+    redisSsl: "true"
+  networkPolicy:
+    redisEgress:
+      to:
+        - ipBlock:
+            cidr: 10.1.0.0/24
 ```
 
-Every enabled render/upgrade **must** use `--post-renderer
-chart/bff-post-renderer.py`. It requires Python 3 and Mike Farah yq v4 (`YQ`,
-PATH, or `.toolkit/bin/yq`). For example:
+### Private IAM or Redis CA
 
-```sh
-.toolkit/bin/helm template explorer chart -f chart/values-private-bff.yaml \
-  --post-renderer chart/bff-post-renderer.py
-make test-bff-integration
+web-bff documents no trust store setting. A JVM trust store can be supplied with
+the generic upstream values; this is untested against a private CA:
+
+```yaml
+bff:
+  extraVolumes:
+    - name: routes
+      configMap:
+        name: explorer-bff-routes
+    - name: ca
+      secret:
+        secretName: explorer-bff-truststore   # key truststore.p12, no password
+  extraVolumeMounts:
+    - name: routes
+      mountPath: /app/config
+      readOnly: true
+    - name: ca
+      mountPath: /etc/ca
+      readOnly: true
+  extraEnv:
+    - name: JAVA_TOOL_OPTIONS
+      value: -Djavax.net.ssl.trustStore=/etc/ca/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12
 ```
 
-The adapter mounts Spring routing configuration, injects Redis credentials by
-Secret reference, and adds a configuration checksum. Existing Secret rotation
-requires an explicit rollout restart. Configure `bff.imagePullSecrets` separately
-when Harbor requires authentication; parent image pull settings do not propagate.
-Do not enable the upstream ingress, NetworkPolicy, Redis or autoscaling.
+The store replaces the JVM defaults, so include any public CAs that are also
+needed. `SSL_CERT_FILE` has no effect on the JVM. Lists in values replace the
+defaults, so repeat the `routes` volume and mount as shown.
 
-Only `/v1/dataaccess/**` and, when download is enabled, `/v1/download/**` are
-configured; both require a BFF session. They map to backend `/api/**` and download
-`/api/v1/**`, respectively. Requests retain their query strings. The dedicated
-Redis stores disposable sessions; restarting it ends sessions and does not touch
-the API cache Redis or PostgreSQL.
+### NetworkPolicy
 
-NetworkPolicies permit namespace-local evaluation clients on application port
-8080, DNS, the two API ports, dedicated Redis, and HTTPS IAM. Narrow
-`bffIntegration.iamCIDRs` for your infrastructure. Management port 8081 is not
-exposed to peer pods; verify kubelet probes and CNI enforcement in deployment.
+The upstream policy is enabled. It admits ingress-nginx to port 8080 and the
+kubelet to management port 8081 (`kubeletCIDR`), and allows egress to Redis, the
+backend and download pods, DNS and public HTTPS. An IAM at a private address
+needs `bff.networkPolicy.extraEgress`. If the ingress controller is not in the
+namespace `ingress-nginx`, see the upstream README for `applicationFrom`. Never
+route the management port, which serves the GDPR erasure endpoint, through an
+ingress.
 
-This is not a browser cutover yet or production configuration. Private IAM CA trust,
-production TLS Redis, deployment-tool wiring and live validation will follow.
-A private CA requires a JVM trust store, not Python `SSL_CERT_FILE`. Before cutover,
-verify upstream cookie stripping and token/session sharing, then pin the tested
-release.
+### IAM client registration
+
+The BFF serves `/auth/**`, `/oauth2/**` and `/login/oauth2/**` itself. Register
+in IAM, for the externally visible BFF base URL, the redirect URI
+`<base>/login/oauth2/code/indigo-iam` and the post-logout URI set in
+`bff.config.postLogoutRedirectUri`. Check that the IAM discovery document lists a
+`revocation_endpoint`. Rate limits are counted per pod.
+
+### Rollback
+
+Keep the previous release and its private values. Roll back with `helm rollback`
+or `bff.enabled=false`; `auth_service` stays active throughout this phase. Never
+flush shared Redis or delete database or PVC data. Session Redis holds
+disposable data only.
+
+### Still to do before cutover
+
+Live validation against IAM staging: anonymous request to a relayed route gets
+401, login, relayed token reaches the backend, sessions survive two replicas and a
+pod replacement. Decide `bff.config.loginAudiences` against the audience the API
+and download service verify.
+
+The upstream README on `main` documents `ALLOWED_HOSTS` (`config.allowedHosts`);
+chart 1.0.0-rc.1 does not have that key, so set it after the next upstream release.
