@@ -67,10 +67,12 @@ staging, select the variants marked external:
     FRONTEND_URL=https://<staging-host> uv run --locked --extra test pytest tests/test_playwright.py --browser=firefox -m external
 
 The deployed backend must use live resolvers and have suitable catalogue data
-for the object-search test. Aladin and external fonts remain blocked in both
-modes; this suite does not test sky-map rendering.
+for the object-search test. External variants also allow Aladin and fonts;
+the dedicated viewer test checks the library, font CSS, survey imagery, and canvas.
 Helm tests select live variants when dev.allow_external=true and isolated
 variants otherwise. An unfiltered direct pytest invocation runs both variants.
+For the complete live IAM, storage, and external-service run, see
+:doc:`live-tests`.
 
 To add or debug tests, use the Playwright code generator or follow the
 `Playwright documentation <https://playwright.dev/python/docs/codegen>`_.
