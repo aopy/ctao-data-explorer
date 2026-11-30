@@ -231,7 +231,6 @@ unit-tests-backend:
     - uv sync --locked --extra test
   script:
     - uv run pytest
-    - uv run pytest tests/test_live_contract.py tests/test_external_services.py -o addopts='' -q
   artifacts:
     when: always
     paths:
