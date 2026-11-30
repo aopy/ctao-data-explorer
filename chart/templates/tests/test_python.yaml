@@ -49,6 +49,8 @@ spec:
 
           {{ if .Values.dev.run_tests }}
 
+          trap 'cp /tmp/screenshots/*.png /repo/ 2>/dev/null || true' EXIT
+
           {{ if .Values.dev.allow_external }}
           test_selection=external
           {{ else }}
@@ -83,7 +85,6 @@ spec:
           cp -fv allure.tar.gz /repo/allure.tar.gz
 
 
-          cp /tmp/screenshots/*.png /repo/ || true
           curl -T /tmp/coverage.xml http://testkit:8000/coverage.xml
           curl -T /tmp/report.xml http://testkit:8000/report.xml
           exit "$test_status"

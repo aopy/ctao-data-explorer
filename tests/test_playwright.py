@@ -1,17 +1,20 @@
+import hashlib
 import logging
 import os
 import re
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import allure
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Error, Page, expect
 
 frontend_url = os.getenv("FRONTEND_URL")
 if frontend_url is None:
     pytest.skip(
         "FRONTEND_URL is not set — skipping Playwright tests. "
-        "Set it to the frontend URL, e.g. https://ctao-data-explorer.test.example"
+        "Set it to the frontend URL, e.g. https://ctao-data-explorer.test.example",
+        allow_module_level=True,
     )
 
 SCREENSHOTS_DIR = "/tmp/screenshots"
@@ -24,41 +27,33 @@ def _open_frontend(page: Page) -> None:
     expect(page.locator("#objectNameInput")).to_be_visible()
 
 
-def _login(page: Page):
-    """Login helper for tests that require an authenticated session.
-
-    Clicks the Login button, fills in TEST_USER and TEST_PASSWORD on the IAM login form,
-    submits, handles the IAM consent/approval page if it appears, and waits for the
-    redirect back to the frontend.
-    Skips if credentials are not set.
-    """
+def _login(page: Page, live_settings=None):
+    """Authenticate through IAM, including consent on its authorization host."""
     test_user = os.getenv("TEST_USER")
     test_password = os.getenv("TEST_PASSWORD")
     if not test_user or not test_password:
+        if live_settings:
+            pytest.fail("TEST_USER/TEST_PASSWORD are required in live mode")
         pytest.skip("TEST_USER/TEST_PASSWORD not configured, skipping login test for now")
-    login_button = page.get_by_role("button", name="Login", exact=True)
-    expect(login_button).to_be_visible()
-    login_button.click()
-    expect(page.locator("#username")).to_be_visible()
-    page.locator("#username").fill(test_user)
-    page.locator("#password").fill(test_password)
-    page.screenshot(path=f"{SCREENSHOTS_DIR}/login_before_submit.png")
-    with page.expect_navigation(timeout=60000):
-        page.get_by_role("button", name="Sign in", exact=True).click()
-    page.screenshot(path=f"{SCREENSHOTS_DIR}/login_at_callback.png")
-    # If the page is still on the IAM host, a consent/approval page is shown.
-    # Click the approve button to complete the authorization flow.
-    if "iam-ctao-data-explorer" in page.url:
-        approve_button = page.get_by_role("button", name="Authorize", exact=True)
-        expect(approve_button).to_be_visible(timeout=10000)
+    page.get_by_role("button", name="Login", exact=True).click()
+    expect(page.locator("#username")).to_be_visible(timeout=60000)
+    iam_origin = urlsplit(page.url)
+    if live_settings:
+        assert iam_origin.scheme == "https"
+        assert iam_origin.netloc == urlsplit(live_settings["iam_issuer"]).netloc
+    try:
+        page.locator("#username").fill(test_user)
+        page.locator("#password").fill(test_password)
         with page.expect_navigation(timeout=60000):
-            approve_button.click()
-    # The callback redirects (307) to the frontend, so expect_navigation above
-    # already follows it. Just wait for the actual frontend page to be fully loaded.
-    if not page.url.startswith(frontend_url):
-        page.wait_for_url(f"{frontend_url}**", timeout=60000)
-    expect(page.get_by_role("link", name="Profile", exact=True)).to_be_visible(timeout=30000)
-    page.screenshot(path=f"{SCREENSHOTS_DIR}/login_after_redirect.png")
+            page.get_by_role("button", name="Sign in", exact=True).click()
+        if urlsplit(page.url).netloc == iam_origin.netloc:
+            with page.expect_navigation(timeout=60000):
+                page.get_by_role("button", name="Authorize", exact=True).click()
+        page.wait_for_url(f"{frontend_url.rstrip('/')}/**", timeout=60000)
+    except Error:
+        # Playwright call logs can include filled credentials or callback authorization codes.
+        pytest.fail("IAM login/consent failed; check account access and consent", pytrace=False)
+    expect(page.get_by_role("button", name="Logout", exact=True)).to_be_visible()
 
 
 def _resolve_object(page: Page, name: str) -> None:
@@ -93,7 +88,8 @@ def _resolve_crab_with_sdc_radius(page: Page, radius: str = "40") -> None:
 
 @pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-2648")
 @allure.title("Successful IAM login displays restricted navigation tabs")
-def test_login(page: Page):
+@pytest.mark.prod
+def test_login(page: Page, live_settings):
     """Authenticate via IAM and verify restricted tabs appear after login.
 
     Steps:
@@ -116,7 +112,7 @@ def test_login(page: Page):
         )
 
     with allure.step("Authenticate via IAM"):
-        _login(page)
+        _login(page, live_settings)
 
     with allure.step("Verify all tabs are visible after login"):
         fn = f"{SCREENSHOTS_DIR}/test_login_after.png"
@@ -132,7 +128,8 @@ def test_login(page: Page):
 
 @pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-2649")
 @allure.title("Logout hides restricted navigation tabs")
-def test_logout(page: Page):
+@pytest.mark.prod
+def test_logout(page: Page, live_settings):
     """Log out and verify restricted tabs are no longer visible.
 
     Steps:
@@ -144,7 +141,7 @@ def test_logout(page: Page):
     """
     with allure.step("Log in and verify all tabs are visible"):
         _open_frontend(page)
-        _login(page)
+        _login(page, live_settings)
         for tab in ["Search", "Results", "My Basket", "Preview Jobs", "Query Store", "Profile"]:
             expect(page.get_by_role("link", name=tab, exact=True)).to_be_visible()
         fn = f"{SCREENSHOTS_DIR}/test_logout_logged_in.png"
@@ -445,16 +442,46 @@ def test_no_results_warning(page: Page):
         expect(alert).to_contain_text("No results were found for the given search criteria.")
 
 
-@pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-3091")
-@pytest.mark.download_workflow
-@allure.title("Authorized download saves the selected file")
-def test_download_file(page: Page, mock_dcache, tmp_path: Path):
-    """Download a selected observation through local IAM and mock dCache."""
-    with allure.step("Log in through IAM"):
-        _open_frontend(page)
-        _login(page)
+@pytest.mark.external
+@pytest.mark.parametrize("resolver_mode", ["live"], indirect=True)
+@allure.title("External Aladin library, fonts, and survey imagery load")
+def test_aladin_external_services(page: Page, resolver_mode):
+    with allure.step("Load the real Aladin library, external font CSS, and survey data"):
+        with (
+            page.expect_response(
+                lambda response: urlsplit(response.url).path.endswith("/aladin.js"),
+                timeout=60000,
+            ) as script,
+            page.expect_response(
+                lambda response: urlsplit(response.url).hostname == "fonts.googleapis.com",
+                timeout=60000,
+            ) as fonts,
+            page.expect_response(
+                lambda response: (
+                    bool(
+                        re.search(
+                            r"/Norder\d+/(?:Dir\d+/Npix\d+|Allsky)\.(?:jpg|png|webp|fits)$",
+                            urlsplit(response.url).path,
+                        )
+                    )
+                    and response.ok
+                ),
+                timeout=60000,
+            ) as imagery,
+        ):
+            _open_frontend(page)
+            page.get_by_role("button", name="Show all available data", exact=True).click()
+            page.wait_for_url("**/results**", timeout=60000)
+        assert script.value.ok
+        assert fonts.value.ok
+        assert imagery.value.ok
 
-    with allure.step("Search the synthetic catalogue around RA=83.63, Dec=22.01"):
+    with allure.step("Verify the sky viewer renders a visible canvas"):
+        expect(page.locator(".aladin-lite-container canvas").first).to_be_visible(timeout=60000)
+
+
+def _search_download_file(page, settings):
+    if settings is None:
         page.locator("#coord1Input").fill("83.63")
         page.locator("#coord2Input").fill("22.01")
         page.locator("#radiusInput").fill("5")
@@ -463,13 +490,71 @@ def test_download_file(page: Page, mock_dcache, tmp_path: Path):
         assert search.value.ok
         page.wait_for_url("**/results**")
         expect(page.locator(".rdt_TableRow").first).to_be_visible(timeout=60000)
+        return page.get_by_test_id("download-button").first
+    with page.expect_response(
+        lambda response: urlsplit(response.url).path == "/api/config/frontend",
+        timeout=60000,
+    ) as configuration:
+        page.goto(settings["frontend_url"], wait_until="domcontentloaded")
+    assert configuration.value.status == 200
+    deployed = configuration.value.json()
+    assert deployed["default_obscore_table"] == settings["obscore_table"]
+    with page.expect_response(
+        lambda response: (
+            urlsplit(response.url).path == "/api/search_coords" and response.request.method == "GET"
+        ),
+        timeout=60000,
+    ) as search:
+        page.get_by_role("button", name="Show all available data", exact=True).click()
+    response = search.value
+    assert response.status == 200
+    params = parse_qs(urlsplit(response.url).query)
+    assert params["obscore_table"] == [settings["obscore_table"]]
+    assert params["tap_url"][0].rstrip("/") == deployed["default_tap_url"].rstrip("/")
+    assert params["show_all"] == ["true"]
+    result = response.json()
+    records = [dict(zip(result["columns"], row, strict=True)) for row in result["data"]]
+    matching = [row for row in records if str(row["obs_id"]).strip() == settings["obs_id"]]
+    assert len(matching) == 1, "Expected exactly one known observation in the live catalogue"
+    assert matching[0]["lfn"] == settings["lfn"]
+    assert matching[0]["target_name"] == settings["target_name"]
+    page.wait_for_url("**/results**", timeout=60000)
+    page.get_by_role("searchbox", name="Filter results").fill(settings["obs_id"])
+    row = page.locator(".rdt_TableRow").filter(has=page.get_by_text(settings["obs_id"], exact=True))
+    expect(row).to_have_count(1)
+    return row.get_by_test_id("download-button")
+
+
+@pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-3091")
+@pytest.mark.download_workflow
+@allure.title("Authorized download saves the selected file")
+@pytest.mark.prod
+def test_download_file(page: Page, mock_dcache, tmp_path: Path, live_settings):
+    """Download through local mocks or explicitly selected real deployment services."""
+    with allure.step("Log in through IAM"):
+        _open_frontend(page)
+        _login(page, live_settings)
+
+    with allure.step("Search the catalogue and select the download observation"):
+        button = _search_download_file(page, live_settings)
 
     with allure.step("Click Download and verify the saved filename and contents"):
-        button = page.locator("[data-testid='download-button']").first
         expect(button).to_be_visible()
         expect(button).to_be_enabled()
-        get_count = mock_dcache.get_count
-        with page.expect_download(timeout=60000) as transfer:
+        storage_responses = []
+        if live_settings:
+            page.on(
+                "response",
+                lambda response: (
+                    storage_responses.append(response)
+                    if response.url == live_settings["storage_url"]
+                    and response.request.method == "GET"
+                    else None
+                ),
+            )
+        else:
+            get_count = mock_dcache.get_count
+        with page.expect_download(timeout=120000) as transfer:
             with page.expect_response(
                 lambda response: (
                     response.url.endswith("/auth/download/signed-urls")
@@ -481,11 +566,23 @@ def test_download_file(page: Page, mock_dcache, tmp_path: Path):
         assert descriptor.value.status == 200
         download = transfer.value
         assert download.failure() is None
-        assert download.suggested_filename == "test-file.txt"
-        saved_file = tmp_path / download.suggested_filename
+        expected_filename = live_settings["filename"] if live_settings else "test-file.txt"
+        assert download.suggested_filename == expected_filename
+        saved_file = tmp_path / "downloaded-file"
         download.save_as(saved_file)
-        assert saved_file.read_bytes() == b"mock dcache content\n"
-        assert mock_dcache.get_count == get_count + 1
+        if live_settings:
+            assert storage_responses, "No GET response from the expected real storage URL"
+            assert storage_responses[-1].status == 200
+            assert bool(storage_responses[-1].request.header_value("authorization"))
+            assert saved_file.stat().st_size == live_settings["size_bytes"]
+            with saved_file.open("rb") as stream:
+                assert (
+                    hashlib.file_digest(stream, "sha256").hexdigest()
+                    == live_settings["sha256"].lower()
+                )
+        else:
+            assert saved_file.read_bytes() == b"mock dcache content\n"
+            assert mock_dcache.get_count == get_count + 1
 
     with allure.step("Verify confirmation and Download button recovery"):
         expect(page.locator(".alert-info")).to_contain_text("Download started for obs_id=")
@@ -496,13 +593,14 @@ def test_download_file(page: Page, mock_dcache, tmp_path: Path):
             screenshot, name="Download Complete", attachment_type=allure.attachment_type.PNG
         )
 
-    with allure.step("Verify storage token claims received by mock dCache"):
-        claims = mock_dcache.last_token
-        assert claims is not None
-        assert claims["scope"] == "storage.read:/public/"
-        assert claims["aud"] == "https://wlcg.cern.ch/jwt/v1/any"
-        assert claims["iss"] == "https://iam-ctao-data-explorer.test.example/"
-        assert claims.get("wlcg.ver") == "1.0"
+    if mock_dcache is not None:
+        with allure.step("Verify storage token claims received by mock dCache"):
+            claims = mock_dcache.last_token
+            assert claims is not None
+            assert claims["scope"] == "storage.read:/public/"
+            assert claims["aud"] == "https://wlcg.cern.ch/jwt/v1/any"
+            assert claims["iss"] == "https://iam-ctao-data-explorer.test.example/"
+            assert claims.get("wlcg.ver") == "1.0"
 
 
 @pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-2650")
@@ -541,18 +639,12 @@ def test_view_user_profile(page: Page):
 @pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-3091")
 @pytest.mark.download_workflow
 @allure.title("Unauthenticated download is blocked")
-def test_download_file_without_login(page: Page, mock_dcache):
+@pytest.mark.prod
+def test_download_file_without_login(page: Page, mock_dcache, live_settings):
     """Verify that the UI and download relay reject an unauthenticated user."""
-    with allure.step("Search the synthetic catalogue without logging in"):
+    with allure.step("Search the catalogue without logging in"):
         _open_frontend(page)
-        page.locator("#coord1Input").fill("83.63")
-        page.locator("#coord2Input").fill("22.01")
-        page.locator("#radiusInput").fill("5")
-        with page.expect_response(lambda response: "/search_coords?" in response.url) as search:
-            page.get_by_role("button", name="Search", exact=True).click()
-        assert search.value.ok
-        page.wait_for_url("**/results**")
-        expect(page.locator(".rdt_TableRow").first).to_be_visible(timeout=60000)
+        button = _search_download_file(page, live_settings)
 
     with allure.step("Click Download and verify a login prompt without any transfer"):
         descriptor_requests = []
@@ -566,23 +658,44 @@ def test_download_file_without_login(page: Page, mock_dcache):
             ),
         )
         page.on("download", lambda download: downloads.append(download))
-        get_count = mock_dcache.get_count
-        page.locator("[data-testid='download-button']").first.click()
+        storage_requests = []
+        if live_settings:
+            page.on(
+                "request",
+                lambda request: (
+                    storage_requests.append(request.url)
+                    if request.url == live_settings["storage_url"]
+                    else None
+                ),
+            )
+        get_count = mock_dcache.get_count if mock_dcache is not None else 0
+        button.click()
         expect(page.locator(".alert-info")).to_have_text("Please log in to download this file.")
         assert not descriptor_requests
         assert not downloads
-        assert mock_dcache.get_count == get_count
+        assert not storage_requests
+        if mock_dcache is not None:
+            assert mock_dcache.get_count == get_count
         screenshot = page.screenshot(path=f"{SCREENSHOTS_DIR}/test_download_without_login.png")
         allure.attach(screenshot, name="Login Required", attachment_type=allure.attachment_type.PNG)
 
     with allure.step("Verify a direct unauthenticated download relay request returns HTTP 401"):
         response = page.context.request.post(
             f"{frontend_url.rstrip('/')}/auth/download/signed-urls",
-            data={"files": ["https://localhost:9999/test-file.txt"], "validity": "PT1H"},
+            data={
+                "files": [
+                    live_settings["lfn"]
+                    if live_settings
+                    else "https://localhost:9999/test-file.txt"
+                ],
+                "validity": "PT1H",
+            },
         )
         assert response.status == 401
         assert not downloads
-        assert mock_dcache.get_count == get_count
+        assert not storage_requests
+        if mock_dcache is not None:
+            assert mock_dcache.get_count == get_count
 
 
 @pytest.mark.verifies_requirement("CTAO_-CTAO_REQ-3091")

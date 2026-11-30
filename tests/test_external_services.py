@@ -12,7 +12,9 @@ from tests.conftest import page as browser_page
 def test_external_service_routes(mode):
     with allure.step("Configure the resolver mode"):
         browser = Mock()
-        fixture = browser_page.__wrapped__(browser, mode)
+        config = Mock()
+        config.getoption.return_value = False
+        fixture = browser_page.__wrapped__(browser, mode, config)
         assert next(fixture) is browser
         routes = dict(call.args for call in browser.route.call_args_list)
 
@@ -36,16 +38,34 @@ def test_external_service_routes(mode):
             routes["**/api/object_suggest?*"](route)
             assert route.fulfill.call_args.kwargs["json"] == {"results": [], "complete": True}
 
-    with allure.step("Verify external assets remain blocked in both modes"):
+    with allure.step("Verify external assets are blocked only in isolated mode"):
         for pattern in [
             "https://aladin.u-strasbg.fr/AladinLite/**",
             "https://fonts.googleapis.com/**",
             "https://fonts.gstatic.com/**",
         ]:
-            route = Mock()
-            routes[pattern](route)
-            route.abort.assert_called_once_with()
+            if mode == "live":
+                assert pattern not in routes
+            else:
+                route = Mock()
+                routes[pattern](route)
+                route.abort.assert_called_once_with()
 
     with patch("tests.conftest.allure.attach"):
         with pytest.raises(StopIteration):
             next(fixture)
+
+
+def test_live_browser_has_no_interception_or_capture():
+    with allure.step("Verify live requests and credentials are never captured"):
+        browser = Mock()
+        config = Mock()
+        config.getoption.return_value = True
+        fixture = browser_page.__wrapped__(browser, "mocked", config)
+        assert next(fixture) is browser
+        with patch("tests.conftest.allure.attach") as attach:
+            with pytest.raises(StopIteration):
+                next(fixture)
+            attach.assert_not_called()
+        browser.route.assert_not_called()
+        browser.on.assert_not_called()
