@@ -1,6 +1,5 @@
 """Render the real pinned chart without contacting a cluster."""
 
-import importlib.util
 import json
 import subprocess
 import tarfile
@@ -18,8 +17,6 @@ ENABLED = [
     "--set",
     "bff.secrets.existingSecret=test-bff",
     "--set",
-    "bffIntegration.redisSecret=test-redis",
-    "--set",
     "bff.config.iamIssuerUri=https://iam.example.org",
     "--set",
     "bff.config.allowedOrigins=https://explorer.example.org",
@@ -35,8 +32,6 @@ def render(*args):
             "template",
             "test",
             str(ROOT / "chart"),
-            "--post-renderer",
-            str(ROOT / "chart/bff-post-renderer.py"),
             *args,
         ],
         capture_output=True,
@@ -106,8 +101,22 @@ def test_package_preserves_helm_test_hooks(tmp_path):
         assert "tar -czf allure.tar.gz" in result.stdout
 
 
-def test_internal_deployment_and_routes():
-    with allure.step("Render BFF with both protected application routes"):
+def routes(resources):
+    config = resource(resources, "ConfigMap", "explorer-bff-routes")
+    return yaml_load(config["data"]["application.yml"])["spring"]["cloud"]["gateway"]["server"][
+        "webmvc"
+    ]["routes"]
+
+
+def yaml_load(text):
+    parsed = subprocess.run(
+        [str(YQ), "-o=json", "-I=0", "."], input=text, capture_output=True, text=True, check=True
+    )
+    return json.loads(parsed.stdout)
+
+
+def test_routes_require_login():
+    with allure.step("Every relayed route needs a login and relays the session token"):
         resources = render(
             *ENABLED,
             "--set",
@@ -115,26 +124,44 @@ def test_internal_deployment_and_routes():
             "--set",
             "download.secrets.existingSecret=download",
         )
-        config = resource(resources, "ConfigMap", "-bff-integration")
-        routes = config["data"]["application.yaml"]
-        assert "Path=/v1/dataaccess/**" in routes
-        assert "PrefixPath=/api/v1" in routes
-        assert "Path=/v1/download/**" in routes
-        assert "/v1/dataaccess/**" not in routes.split("public-paths:")[1]
-        deployment = resource(resources, "Deployment", "-bff")
-        pod = deployment["spec"]["template"]
-        assert pod["spec"]["automountServiceAccountToken"] is False
-        assert pod["spec"]["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
-        container = pod["spec"]["containers"][0]
-        assert container["image"] == "harbor.cta-observatory.org/aai/web-bff:v0.1.0-alpha.1"
+        by_id = {r["id"]: r for r in routes(resources)}
+        assert set(by_id) == {
+            "explorer-dataaccess",
+            "explorer-download-snapshots",
+            "explorer-download",
+        }
+        for route in by_id.values():
+            assert {"RequireLogin=", "TokenRelay="} <= set(route["filters"])
+        assert "ApiRateLimit=" in by_id["explorer-dataaccess"]["filters"]
+        assert not any("ApiRateLimit=" in r["filters"] for i, r in by_id.items() if "download" in i)
+        assert "PrefixPath=/api" in by_id["explorer-dataaccess"]["filters"]
+        assert "PrefixPath=/api/v1" in by_id["explorer-download"]["filters"]
+        assert by_id["explorer-download-snapshots"]["predicates"] == ["Path=/v1/downloads/**"]
+        config = resource(resources, "ConfigMap", "explorer-bff-routes")["data"]["application.yml"]
+        assert "public-paths" not in config
+
+
+def test_internal_deployment():
+    with allure.step("BFF mounts routes, stays internal and uses the bundled Redis"):
+        resources = render(*ENABLED)
+        assert [r["id"] for r in routes(resources)] == ["explorer-dataaccess"]
+        pod = resource(resources, "Deployment", "-bff")["spec"]["template"]["spec"]
+        assert pod["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+        container = pod["containers"][0]
+        assert container["image"] == "harbor.cta-observatory.org/aai/web-bff:v1.0.0-rc.1"
         assert container["securityContext"]["allowPrivilegeEscalation"] is False
-        assert container["readinessProbe"]["httpGet"]["port"] == "management"
-        env = {e["name"]: e for e in container["env"]}
-        assert env["REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "test-redis"
-        assert env["SPRING_CONFIG_ADDITIONAL_LOCATION"]["value"].startswith("file:")
+        assert {"name": "routes", "mountPath": "/app/config", "readOnly": True} in container[
+            "volumeMounts"
+        ]
+        assert any(
+            v.get("configMap", {}).get("name") == "explorer-bff-routes" for v in pod["volumes"]
+        )
+        env = resource(resources, "ConfigMap", "-bff")["data"]
+        assert env["REDIS_HOST"] == "explorer-bff-redis"
+        assert env["REDIS_SSL"] == "false"
         ingress = resource(resources, "Ingress", "ctao-data-explorer")
         assert all(
-            not p["backend"]["service"]["name"].endswith("-bff")
+            "web-bff" not in p["backend"]["service"]["name"]
             for r in ingress["spec"]["rules"]
             for p in r["http"]["paths"]
         )
@@ -146,39 +173,57 @@ def test_redis_is_dedicated_and_isolated():
         redis = resource(resources, "Deployment", "-bff-redis")
         container = redis["spec"]["template"]["spec"]["containers"][0]
         assert "--requirepass" in container["args"][0]
-        assert container["env"][0]["valueFrom"]["secretKeyRef"]["name"] == "test-redis"
-        assert container["readinessProbe"]["exec"]
+        secret = container["env"][0]["valueFrom"]["secretKeyRef"]
+        assert secret == {"name": "test-bff", "key": "REDIS_PASSWORD"}
         policy = resource(resources, "NetworkPolicy", "-bff-redis")["spec"]
         assert policy["egress"] == []
         bff = resource(resources, "Deployment", "-bff")
         assert policy["ingress"][0]["from"][0]["podSelector"] == bff["spec"]["selector"]
-        bff_policy = resource(resources, "NetworkPolicy", "-bff")["spec"]
-        assert bff_policy["egress"][1]["to"][0]["podSelector"] == redis["spec"]["selector"]
-        backend = resource(resources, "Deployment", "-backend")
-        upstream_selector = bff_policy["egress"][2]["to"][0]["podSelector"]
-        assert set(upstream_selector) == {"matchLabels"}
-        assert (
-            upstream_selector["matchLabels"].items()
-            <= backend["spec"]["template"]["metadata"]["labels"].items()
+        assert resource(resources, "Service", "explorer-bff-redis")
+
+
+def test_bff_network_policy_is_upstream_and_scoped():
+    with allure.step("Upstream NetworkPolicy reaches Redis and both application services"):
+        resources = render(*ENABLED)
+        spec = resource(resources, "NetworkPolicy", "-bff")["spec"]
+        ports = {p["port"] for rule in spec["egress"] for p in rule["ports"]}
+        assert {6379, 443, 8000, 8002} <= ports
+        redis_rule = next(r for r in spec["egress"] if r["ports"][0]["port"] == 6379)
+        assert redis_rule["to"][0]["podSelector"]["matchLabels"] == {
+            "explorer.ctao.org/component": "bff-redis"
+        }
+
+
+def test_external_tls_redis_replaces_bundled():
+    with allure.step("External Redis uses TLS and removes the bundled Redis"):
+        resources = render(
+            *ENABLED,
+            "--set",
+            "bffIntegration.bundledRedis=false",
+            "--set",
+            "bff.config.redisHost=redis.example.org",
+            "--set-string",
+            "bff.config.redisSsl=true",
         )
-        assert (
-            "explorer-download"
-            not in resource(resources, "ConfigMap", "-bff-integration")["data"]["application.yaml"]
-        )
+        assert not any(r["metadata"]["name"].endswith("-bff-redis") for r in resources)
+        env = resource(resources, "ConfigMap", "-bff")["data"]
+        assert env["REDIS_HOST"] == "redis.example.org"
+        assert env["REDIS_SSL"] == "true"
 
 
-def test_config_change_rolls_bff():
-    with allure.step("Configuration changes alter the Deployment checksum"):
-        first = render(*ENABLED)
-        second = render(*ENABLED, "--set", "bff.config.allowedOrigins=https://other.example.org")
-
-        def checksum(resources):
-            return resource(resources, "Deployment", "-bff")["spec"]["template"]["metadata"][
-                "annotations"
-            ]["checksum/bff-config"]
-
-        assert checksum(first) != checksum(second)
-        assert checksum(first) == checksum(render(*ENABLED))
+def test_private_ca_trust_store_via_values():
+    with allure.step("Trust store is wired with documented upstream values"):
+        pod = resource(
+            render(
+                *ENABLED,
+                "--set-json",
+                'bff.extraEnv=[{"name":"JAVA_TOOL_OPTIONS","value":"-Djavax.net.ssl.trustStore=/etc/ca/truststore.p12"}]',
+            ),
+            "Deployment",
+            "-bff",
+        )["spec"]["template"]["spec"]
+        env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
+        assert "trustStore=/etc/ca/truststore.p12" in env["JAVA_TOOL_OPTIONS"]
 
 
 @pytest.mark.parametrize(
@@ -187,9 +232,10 @@ def test_config_change_rolls_bff():
         "bff.ingress.enabled=true",
         "bff.redis.enabled=true",
         "bff.autoscaling.enabled=true",
-        "bff.networkPolicy.enabled=true",
         "bff.secrets.existingSecret=",
-        "bffIntegration.redisSecret=",
+        "bffIntegration.routesConfigMap=other-routes",
+        "bffIntegration.bundledRedis=false",
+        "nameOverride=other",
     ],
 )
 def test_invalid_settings_fail(override):
@@ -198,41 +244,21 @@ def test_invalid_settings_fail(override):
             render(*ENABLED, "--set", override)
 
 
-def test_missing_integration_configmap_fails():
-    with allure.step("Unadapted BFF resources are rejected instead of passed through"):
-        spec = importlib.util.spec_from_file_location(
-            "bff_post_renderer", ROOT / "chart/bff-post-renderer.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        bff = {"metadata": {"labels": {"helm.sh/chart": "web-bff-0.1.0-alpha.1"}}}
-        with pytest.raises(ValueError, match="Missing BFF integration"):
-            module.adapt([bff])
-        other = {"metadata": {"labels": {"helm.sh/chart": "other-1.0.0"}}}
-        assert module.adapt([other]) == [other]
+def test_external_redis_without_tls_fails():
+    with allure.step("External Redis must use TLS"):
+        with pytest.raises(subprocess.CalledProcessError):
+            render(
+                *ENABLED,
+                "--set",
+                "bffIntegration.bundledRedis=false",
+                "--set",
+                "bff.config.redisHost=redis.example.org",
+            )
 
 
-def test_standalone_subchart_render_fails():
-    with allure.step("Rendering the BFF subchart without the integration ConfigMap is rejected"):
-        result = subprocess.run(
-            [
-                str(HELM),
-                "template",
-                "test",
-                str(next((ROOT / "chart/charts").glob("web-bff-*.tgz"))),
-                "--post-renderer",
-                str(ROOT / "chart/bff-post-renderer.py"),
-                "--set",
-                "secrets.existingSecret=test-bff",
-                "--set",
-                "config.iamIssuerUri=https://iam.example.org",
-                "--set",
-                "config.allowedOrigins=https://explorer.example.org",
-                "--set",
-                "config.postLogoutRedirectUri=https://explorer.example.org",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode != 0
-        assert "Missing BFF integration configuration" in result.stderr
+def test_upstream_egress_ports_match_pod_ports():
+    with allure.step("NetworkPolicy ports follow the backend and download target ports"):
+        values = yaml_load((ROOT / "chart/values.yaml").read_text())
+        egress = values["bff"]["networkPolicy"]["upstreamEgress"]
+        assert egress["backend"]["port"] == values["backend"]["service"]["targetPort"]
+        assert egress["download"]["port"] == values["download"]["service"]["targetPort"]
