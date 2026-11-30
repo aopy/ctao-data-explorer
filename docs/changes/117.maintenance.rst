@@ -1,0 +1,3 @@
+Move the opt-in web-bff deployment to chart 1.0.0-rc.1 and configure it only through values, without a post-renderer.
+Protect the relayed routes with ``RequireLogin=``, use the upstream NetworkPolicy, and document external TLS Redis,
+private CA trust, IAM registration and rollback.
