@@ -15,7 +15,7 @@ request capture and interception, uses real storage, and verifies TLS certificat
 Routine CI excludes ``external`` and uses the existing local fixtures.
 
 Set up the job in Flux
-======================
+----------------------
 
 1. Use ``harbor.cta-observatory.org/common/aiv-playwright:v5.6.0`` and retrieve a
    pinned checkout of this repository; the image does not contain these tests.

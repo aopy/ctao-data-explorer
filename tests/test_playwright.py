@@ -52,7 +52,12 @@ def _login(page: Page, live_settings=None):
         page.wait_for_url(f"{frontend_url.rstrip('/')}/**", timeout=60000)
     except Error:
         # Playwright call logs can include filled credentials or callback authorization codes.
-        pytest.fail("IAM login/consent failed; check account access and consent", pytrace=False)
+        where = urlsplit(page.url)
+        pytest.fail(
+            f"IAM login/consent failed at {where.netloc}{where.path}; "
+            "check account access and consent",
+            pytrace=False,
+        )
     expect(page.get_by_role("button", name="Logout", exact=True)).to_be_visible()
 
 

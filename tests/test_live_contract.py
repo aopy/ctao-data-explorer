@@ -41,6 +41,13 @@ def test_valid_settings(live_environment):
     assert "TEST_PASSWORD" not in settings
 
 
+def test_numeric_obs_id_becomes_string(live_environment):
+    fixture, path = live_environment
+    fixture["obs_id"] = 5000000001
+    path.write_text(json.dumps(fixture))
+    assert load_settings()["obs_id"] == "5000000001"
+
+
 def test_iam_issuer_override(live_environment, monkeypatch):
     monkeypatch.setenv("LIVE_IAM_ISSUER", "https://iam.production.example/")
     assert load_settings()["iam_issuer"] == "https://iam.production.example/"

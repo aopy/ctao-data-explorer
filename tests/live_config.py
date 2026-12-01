@@ -25,6 +25,7 @@ def load_settings():
     for name in required:
         if name not in settings or settings[name] in (None, ""):
             raise ValueError(f"Download fixture requires {name}")
+    settings["obs_id"] = str(settings["obs_id"])
     settings["frontend_url"] = os.environ["FRONTEND_URL"].rstrip("/")
     settings["iam_issuer"] = os.getenv("LIVE_IAM_ISSUER", "https://majestix-vm15.zeuthen.desy.de/")
     for name in ("frontend_url", "iam_issuer", "storage_url"):
