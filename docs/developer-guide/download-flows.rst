@@ -24,34 +24,30 @@ directly from dCache.
 :download:`Open the SVG <../diagrams/single-file-browser-download.svg>` |
 :download:`Download the Mermaid source <../diagrams/single-file-browser-download.mmd>`
 
-Bulk download via script
-------------------------
+Bulk download via manifest and package
+--------------------------------------
 
-The user selects a basket and saves a generated Python script. Its filename uses a
-UTC timestamp. Running it downloads files under their archive basenames and writes
-a report containing the executed script name, UTC execution time and file results.
-See :doc:`bulk-download` for instructions and handling of filename conflicts.
+The Basket interface creates an immutable download and exports a credential-free
+manifest. The generated-script endpoint has been removed. See :doc:`bulk-download`
+for the manifest format, deployment settings and security boundaries.
 
-.. figure:: ../diagrams/bulk-download.svg
-   :alt: Login, authenticated basket selection, per-file storage token exchange, saving a Python script, and local downloads from the dCache door or pools.
-   :width: 100%
+1. The browser sends ``POST /auth/downloads`` with the basket ID, session cookie
+   and CSRF token. The services check ownership, resolve catalogue references and
+   freeze the selected files.
+2. The browser saves the manifest from ``GET /auth/downloads/{id}/manifest``.
+   Its URLs use ``/v1/downloads/{id}/files/{file_id}``.
+3. The installed ``sdc-download`` package authenticates independently through IAM
+   device authorization, or refreshes its saved login. No browser cookie is copied.
+4. Each file request sends the user access token to the gateway. The services
+   check ownership and collection permissions, then return a short-lived dCache
+   redirect using a collection-scoped storage token.
+5. The package strips the gateway bearer on the first redirect, follows HTTPS
+   storage redirects and saves the data and a credential-free report.
 
-   Bulk download preparation and independent execution on the user's computer.
-
-:download:`Open the SVG <../diagrams/bulk-download.svg>` |
-:download:`Download the Mermaid source <../diagrams/bulk-download.mmd>`
-
-Security details to retain when changing these flows
-----------------------------------------------------
-
-- The saved script contains temporary storage tokens, but no session cookie,
-  user access token, refresh token or client secret. Keep it private. Logging out
-  of the Portal does not itself revoke exported storage tokens.
-- A still-valid user access token near expiry may be refreshed by the Auth Service.
-  An already-expired token requires login again for authenticated relay requests.
-- The Python script follows bounded HTTPS redirects and removes the bearer header
-  when host or port changes. Browser downloads follow browser redirect and CORS
-  rules. Neither path sends the Portal session identifier or user token to storage.
+The manifest alone grants no access. Access tokens remain in CLI memory; the
+refresh credential is stored locally with owner-only permissions. The transient
+storage redirect must not be logged. File bytes travel directly from dCache to
+the user's machine.
 
 Diagram maintenance
 -------------------

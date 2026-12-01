@@ -1,0 +1,5 @@
+Update Python certificate dependencies and pip bootstrap, upgrade uv and Node.js
+images to security-patched releases. Python base images still need a patched
+3.12 interpreter when an appropriate Harbor image is available.
+Limit pre-upgrade browser checks to local authentication flows while the
+external TAP service is unavailable.

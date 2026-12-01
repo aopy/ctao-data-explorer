@@ -19,10 +19,16 @@ dependencies:
   - name: indigo-iam
     condition: iam.enabled
     alias: iam
-    version: v0.1.0-rc2
+    version: v0.2.2-rc1
     repository: oci://harbor.cta-observatory.org/aai
 
   - name: gcert-issuer
     condition: gcert-issuer.enabled
     version: v0.2.0
     repository: oci://harbor.cta-observatory.org/common
+
+  - name: web-bff
+    alias: bff
+    condition: bff.enabled
+    version: 1.0.0-rc.1
+    repository: oci://harbor.cta-observatory.org/aai/charts

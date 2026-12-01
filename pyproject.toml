@@ -21,9 +21,10 @@ dependencies = [
     "pyvo>=1,<2",
     "numpy>=2.1,<2.2",
     "requests>=2.33,<2.34",
+    "certifi>=2026.10.19",
     "cryptography>=46.0.5,<47",
     "hiredis>=3.2,<3.3",
-    "authlib>=1.6,<1.8",
+    "authlib>=1.9.0,<2",
     "itsdangerous",
     "asyncpg",
     "httpx>=0.28,<0.29",
@@ -32,7 +33,7 @@ dependencies = [
     "psycopg2-binary",
     "astropy>=6.1,<6.2",
     "pydantic>=2.9,<2.10",
-    "anyio>=4.4,<4.5",
+    "anyio>=4.14.2,<5",
     "python-dotenv",
     "redis",
     "pydantic-settings",
@@ -42,7 +43,7 @@ dependencies = [
     "python-multipart>=0.0.26,<0.1",
     "asgi-lifespan>=2.1.0,<3",
     "aiosqlite>=0.22.1,<0.23",
-    "pyjwt>=2.12.1",
+    "pyjwt>=2.14.0",
 ]
 
 # needed for setuptools_scm to find the version from git tags
@@ -190,6 +191,8 @@ combine-as-imports = true
 # FastAPI endpoints: allow Depends/Query/Body in defaults
 "api/**/*.py" = ["B008"]
 "auth_service/**/*.py" = ["B008"]
+"download_service/**/*.py" = ["B008"]
+"download_service/tests/**" = ["ARG", "S101", "E731"]
 
 "tests/**" = ["ARG", "S101", "ARG001", "ARG002"]
 "api/tests/**" = ["ARG", "S101", "ARG001", "ARG002"]

@@ -17,6 +17,7 @@ iam:
   ingress:
     enabled: true
     annotations:
+      haproxy.org/ssl-passthrough: "true"
       haproxy.org/ssl-redirect: "true"
       haproxy.org/ssl-redirect-port: "443"
     className: haproxy
@@ -57,6 +58,8 @@ iam:
     create_helm_test: false
 
   loginService:
+    nginx:
+      enabled: true
     resources:
       requests:
         cpu: 500m
@@ -218,6 +221,12 @@ ingress:
   hosts:
     - host: ctao-data-explorer.test.example
       paths:
+        - path: /v1/downloads
+          pathType: Prefix
+          backend: auth
+        - path: /.well-known/oauth-protected-resource
+          pathType: Exact
+          backend: auth
         - path: /api
           pathType: Prefix
           backend: backend

@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   render,
   screen,
   waitFor,
@@ -8,6 +9,8 @@ import {
 import userEvent from "@testing-library/user-event";
 
 import ResultsTable from "./ResultsTable";
+import { prepareAndDownloadFile } from "./downloadFileWithToken";
+import { resolveDownloadUrlForRow } from "./downloadTargetUtils";
 
 jest.mock("../apiClients", () => ({
   apiClient: {
@@ -24,6 +27,68 @@ jest.mock("./downloadTargetUtils", () => ({
 }));
 
 const NOOP = () => {};
+
+describe("CTAO_-CTAO_REQ-3091: ResultsTable downloads", () => {
+  test.each(["success", "failure"])(
+    "shows pending state and restores the button after %s",
+    async (outcome) => {
+      jest.clearAllMocks();
+      const user = userEvent.setup();
+      const fileUrl = "https://storage.example/test-file.txt";
+      let completeDownload;
+      let failDownload;
+      const pending = new Promise((resolve, reject) => {
+        completeDownload = resolve;
+        failDownload = reject;
+      });
+      resolveDownloadUrlForRow.mockResolvedValueOnce(fileUrl);
+      prepareAndDownloadFile.mockReturnValueOnce(pending);
+      const consoleError =
+        outcome === "failure"
+          ? jest.spyOn(console, "error").mockImplementation(() => {})
+          : null;
+
+      try {
+        render(
+          <ResultsTable
+            results={makeResults(1)}
+            onRowSelected={NOOP}
+            isLoggedIn={true}
+          />
+        );
+        const button = screen.getByRole("button", { name: "Download" });
+        expect(button).toBeEnabled();
+        await user.click(button);
+        await waitFor(() => {
+          expect(prepareAndDownloadFile).toHaveBeenCalledTimes(1);
+        });
+        expect(prepareAndDownloadFile).toHaveBeenCalledWith(fileUrl);
+        expect(screen.getByRole("button", { name: "Preparing…" })).toBeDisabled();
+
+        await act(async () => {
+          if (outcome === "success") {
+            completeDownload();
+          } else {
+            failDownload(new Error("Storage unavailable"));
+          }
+        });
+
+        await waitFor(() => {
+          expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+        });
+        expect(
+          screen.getByText(
+            outcome === "success"
+              ? "Download started for obs_id=obs-001."
+              : "Storage unavailable"
+          )
+        ).toBeInTheDocument();
+      } finally {
+        consoleError?.mockRestore();
+      }
+    }
+  );
+});
 
 function sameIds(first, second) {
   if (first.length !== second.length) {

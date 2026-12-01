@@ -15,6 +15,7 @@ variables:
   JAMA_RELEASE_TAG: "SDC Portal 1.0.0"
   DISABLE_JUNIT_TEST_PARSING: true
   RELEASE_PLAN_FROM_JAMA: true
+  JAMA_VP_TAG: "VP:SUSS"
 
   AIV_DEPLOY_HELM_TEST_FILTER: name=ctao-data-explorer-pytest
 

@@ -123,3 +123,7 @@ kind-status-all:
 	@echo ""
 	@echo "=== INGRESS ==="
 	@kubectl get ingress -A 2>/dev/null || echo "Cluster not accessible"
+
+.PHONY: test-bff-integration
+test-bff-integration:
+	uv run pytest chart/tests

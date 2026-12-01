@@ -46,12 +46,18 @@ def get_oauth() -> OAuth:
             raise RuntimeError(
                 "Auth service OIDC is not configured: set OIDC_SERVER_METADATA_URL or OIDC_ISSUER"
             )
+        # The audience checked by the resource servers must also be requested
+        # from IAM. access_token_params covers both code exchange and refresh.
+        audience = s.DOWNLOAD_OIDC_AUDIENCE.strip()
+        audience_params = {"audience": audience} if audience else {}
         oauth.register(
             name=CTAO_PROVIDER_NAME,
             server_metadata_url=metadata_url,
             client_id=s.CTAO_CLIENT_ID,
             client_secret=s.CTAO_CLIENT_SECRET,
-            client_kwargs={"scope": "openid profile email offline_access"},
+            authorize_params=dict(audience_params),
+            access_token_params=dict(audience_params),
+            client_kwargs={"scope": s.OIDC_SCOPES},
         )
         _registered = True
         return oauth

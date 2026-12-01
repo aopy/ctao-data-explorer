@@ -1,0 +1,4 @@
+Add bulk download of Basket contents with the ``sdc-download`` CLI using credential-free download manifests (NDJSON).
+Downloads are immutable snapshots linked to a basket, built from authoritative catalogue data with deduplicated storage URLs,
+and served through authenticated ``/v1/downloads`` gateway endpoints with ownership and collection-permission checks, shared
+rate limits and encrypted caching of short-lived storage tokens. Basket lists the available files and exports the manifest.

@@ -23,3 +23,6 @@ cache.db
 .idea/
 *.tmproj
 .vscode/
+
+values-private*.yaml
+/tests/

@@ -1,0 +1,3 @@
+Require an expiry claim on API bearer tokens and verify cookie-independent authentication,
+IAM subject isolation for baskets and history, and download token-exchange rejection before
+the external BFF cutover.

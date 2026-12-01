@@ -5,7 +5,10 @@ import logging
 from ctao_shared.logging_config import setup_logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 
+from download_service.download_snapshots import router as download_snapshots_router
 from download_service.router import router
 from download_service.service import RequestStatusStore
 
@@ -36,6 +39,15 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.exception_handler(RedisError)
+    async def persistence_unavailable(_request, _exc):
+        return JSONResponse(
+            {"detail": "Download persistence unavailable"},
+            status_code=503,
+            headers={"Cache-Control": "no-store", "Retry-After": "5"},
+        )
+
+    app.include_router(download_snapshots_router)
     app.include_router(router)
 
     return app

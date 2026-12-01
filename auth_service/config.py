@@ -41,11 +41,16 @@ class AuthSettings(BaseSettings):
     # OIDC (auth-service only)
     CTAO_CLIENT_ID: str
     CTAO_CLIENT_SECRET: str
+    OIDC_SCOPES: str = "openid profile email offline_access"
     OIDC_ISSUER: str
     OIDC_REDIRECT_URI: str
     OIDC_FAKE_EXPIRES_IN: int | None = None
     OIDC_SERVER_METADATA_URL: str | None = None
     OIDC_END_SESSION_ENDPOINT: str | None = None
+
+    # Public origin and resource audience for the package's gateway access tokens.
+    DOWNLOAD_PUBLIC_ORIGIN: str = ""
+    DOWNLOAD_OIDC_AUDIENCE: str = ""
 
     # misc
     LOG_LEVEL: str = "INFO"
