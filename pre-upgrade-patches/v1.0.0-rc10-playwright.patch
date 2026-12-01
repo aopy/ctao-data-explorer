@@ -1,0 +1,137 @@
+diff --git a/tests/test_playwright.py b/tests/test_playwright.py
+--- a/tests/test_playwright.py
++++ b/tests/test_playwright.py
+@@ -18,6 +18,11 @@
+ os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
+
+
++def _open_frontend(page: Page) -> None:
++    page.goto(frontend_url, wait_until="domcontentloaded")
++    expect(page.get_by_role("button", name="Login", exact=True)).to_be_visible(timeout=30000)
++
++
+ def _login(page: Page):
+     """Login helper for tests that require an authenticated session.
+
+@@ -33,7 +38,6 @@
+     login_button = page.get_by_role("button", name="Login", exact=True)
+     expect(login_button).to_be_visible()
+     login_button.click()
+-    page.wait_for_load_state("networkidle")
+     expect(page.locator("#username")).to_be_visible()
+     page.locator("#username").fill(test_user)
+     page.locator("#password").fill(test_password)
+@@ -52,7 +56,7 @@
+     # already follows it. Just wait for the actual frontend page to be fully loaded.
+     if not page.url.startswith(frontend_url):
+         page.wait_for_url(f"{frontend_url}**", timeout=60000)
+-    page.wait_for_load_state("networkidle")
++    expect(page.get_by_role("link", name="Profile", exact=True)).to_be_visible(timeout=30000)
+     page.screenshot(path=f"{SCREENSHOTS_DIR}/login_after_redirect.png")
+
+
+@@ -99,7 +103,7 @@
+        are visible after successful login.
+     """
+     with allure.step("Navigate to frontend and verify restricted tabs are absent"):
+-        page.goto(frontend_url, wait_until="networkidle")
++        _open_frontend(page)
+         for tab in ["My Basket", "Preview Jobs", "Query Store", "Profile"]:
+             expect(page.get_by_role("link", name=tab, exact=True)).to_have_count(0)
+         fn = f"{SCREENSHOTS_DIR}/test_login_before.png"
+@@ -138,7 +142,7 @@
+     5. Assert public tabs (Search, Results) remain visible.
+     """
+     with allure.step("Log in and verify all tabs are visible"):
+-        page.goto(frontend_url, wait_until="networkidle")
++        _open_frontend(page)
+         _login(page)
+         for tab in ["Search", "Results", "My Basket", "Preview Jobs", "Query Store", "Profile"]:
+             expect(page.get_by_role("link", name=tab, exact=True)).to_be_visible()
+@@ -154,9 +158,9 @@
+         logout_button = page.get_by_role("button", name="Logout", exact=True)
+         expect(logout_button).to_be_visible()
+         logout_button.click()
+-        page.wait_for_load_state("networkidle")
+         if not page.url.startswith(frontend_url):
+             page.wait_for_url(f"{frontend_url}**")
++        expect(page.get_by_role("button", name="Login", exact=True)).to_be_visible(timeout=30000)
+
+     with allure.step("Verify restricted tabs are hidden, public tabs remain"):
+         for tab in ["My Basket", "Preview Jobs", "Query Store", "Profile"]:
+@@ -185,7 +189,7 @@
+     5. Assert XSRF-TOKEN is present and non-empty after login.
+     """
+     with allure.step("Navigate to frontend and assert XSRF-TOKEN cookie is absent"):
+-        page.goto(frontend_url, wait_until="networkidle")
++        _open_frontend(page)
+         cookies = page.context.cookies()
+         xsrf_before = [c for c in cookies if c["name"] == "XSRF-TOKEN"]
+         assert len(xsrf_before) == 0, "XSRF-TOKEN should not be set before login"
+diff --git a/tests/conftest.py b/tests/conftest.py
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -15,6 +15,18 @@
+     return {**browser_context_args, "ignore_https_errors": True}
+
+
++@pytest.fixture
++def page(page):
++    """Keep baseline authentication checks independent of external assets."""
++    for url in (
++        "https://aladin.u-strasbg.fr/AladinLite/**",
++        "https://fonts.googleapis.com/**",
++        "https://fonts.gstatic.com/**",
++    ):
++        page.route(url, lambda route: route.abort())
++    yield page
++
++
+ @pytest.fixture(scope="session")
+ def mock_dcache():
+     """Generate a self-signed cert for localhost so the mock can speak HTTPS."""
+diff --git a/chart/templates/tests/test_python.yaml b/chart/templates/tests/test_python.yaml
+--- a/chart/templates/tests/test_python.yaml
++++ b/chart/templates/tests/test_python.yaml
+@@ -49,23 +49,26 @@
+
+           {{ if .Values.dev.run_tests }}
+
+-          {{ if .Values.dev.allow_external }}
+-          export TEST_ALLOW_EXTERNAL_COMMUNICATION=true
+-          {{ end }}
+
+
+           git config --global --add safe.directory /repo
+-          python -m venv --system-site-packages /tmp/venv
+-          uv pip install --python /tmp/venv/bin/python '/repo[test]'
+-          /tmp/venv/bin/python -m pytest /repo/tests/test_playwright.py \
++          export UV_PROJECT_ENVIRONMENT=/tmp/venv
++          export UV_PYTHON_DOWNLOADS=never
++          uv sync --project /repo --locked --extra test --python "$(command -v python)"
++          test_status=0
++          uv run --project /repo --no-sync python -m pytest /repo/tests/test_playwright.py \
+             -v --maxfail=1 --disable-warnings --log-cli-level=INFO \
++            -k "test_login or test_logout or test_csrf_cookie_set_after_login" \
+             --cov \
+             --cov-report=xml:/tmp/coverage.xml \
+             --junitxml=/tmp/report.xml \
+             --color=yes \
+             --browser=firefox --base-url=$FRONTEND_URL \
+-            --alluredir allure-results
++            --alluredir allure-results \
++            --screenshot=only-on-failure --output=/repo/test-in-k8s/browser \
++            || test_status=$?
+
++          set +e
+           allure awesome --single-file allure-results/ -o allure-report
+
+           tar -czf allure.tar.gz -C allure-results .
+@@ -78,6 +81,7 @@
+           cp /tmp/screenshots/*.png /repo/ || true
+           curl -T /tmp/coverage.xml http://testkit:8000/coverage.xml
+           curl -T /tmp/report.xml http://testkit:8000/report.xml
++          exit "$test_status"
+           {{ end }}
+
+           {{ if .Values.dev.sleep }}

@@ -49,23 +49,33 @@ spec:
 
           {{ if .Values.dev.run_tests }}
 
+          trap 'cp /tmp/screenshots/*.png /repo/ 2>/dev/null || true' EXIT
+
           {{ if .Values.dev.allow_external }}
-          export TEST_ALLOW_EXTERNAL_COMMUNICATION=true
+          test_selection=external
+          {{ else }}
+          test_selection="not external"
           {{ end }}
 
 
           git config --global --add safe.directory /repo
-          python -m venv --system-site-packages /tmp/venv
-          uv pip install --python /tmp/venv/bin/python '/repo[test]'
-          /tmp/venv/bin/python -m pytest /repo/tests/test_playwright.py \
+          export UV_PROJECT_ENVIRONMENT=/tmp/venv
+          export UV_PYTHON_DOWNLOADS=never
+          uv sync --project /repo --locked --extra test --python "$(command -v python)"
+          test_status=0
+          uv run --project /repo --no-sync python -m pytest /repo/tests/test_playwright.py \
             -v --maxfail=1 --disable-warnings --log-cli-level=INFO \
+            -m "$test_selection" \
             --cov \
             --cov-report=xml:/tmp/coverage.xml \
             --junitxml=/tmp/report.xml \
             --color=yes \
             --browser=firefox --base-url=$FRONTEND_URL \
-            --alluredir allure-results
+            --alluredir allure-results \
+            --screenshot=only-on-failure --output=/repo/test-in-k8s/browser \
+            || test_status=$?
 
+          set +e
           allure awesome --single-file allure-results/ -o allure-report
 
           tar -czf allure.tar.gz -C allure-results .
@@ -75,9 +85,9 @@ spec:
           cp -fv allure.tar.gz /repo/allure.tar.gz
 
 
-          cp /tmp/screenshots/*.png /repo/ || true
           curl -T /tmp/coverage.xml http://testkit:8000/coverage.xml
           curl -T /tmp/report.xml http://testkit:8000/report.xml
+          exit "$test_status"
           {{ end }}
 
           {{ if .Values.dev.sleep }}

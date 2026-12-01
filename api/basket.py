@@ -635,3 +635,30 @@ async def get_basket_group_by_id(
     )
 
     return response_data
+
+
+@basket_router.get("/groups/{group_id}/download-catalogue")
+async def download_catalogue(
+    group_id: int,
+    identity: VerifiedIdentity = Depends(get_required_identity),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Read current TAP metadata after checking basket ownership."""
+    from fastapi.responses import JSONResponse
+    from starlette.concurrency import run_in_threadpool
+
+    from api.download_catalogue import load_files
+
+    result = await session.execute(
+        select(BasketGroup)
+        .options(selectinload(BasketGroup.saved_datasets))
+        .where(
+            BasketGroup.id == group_id,
+            BasketGroup.user_sub == identity.sub,
+        )
+    )
+    group = result.unique().scalars().first()
+    if not group:
+        raise HTTPException(404, ERR_BASKET_NOT_FOUND)
+    files = await run_in_threadpool(load_files, [item.obs_id for item in group.saved_datasets])
+    return JSONResponse({"files": files}, headers={"Cache-Control": "no-store"})

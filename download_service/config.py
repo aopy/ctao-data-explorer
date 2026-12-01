@@ -4,7 +4,7 @@ import json
 from functools import lru_cache
 from typing import Any
 
-from pydantic import field_validator
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,10 +21,9 @@ class DownloadSettings(BaseSettings):
     DOWNLOAD_TOKEN_EXCHANGE_SCOPE: str | None = None
 
     # Request limits
-    DOWNLOAD_MAX_FILES: int = 100
     DOWNLOAD_DEFAULT_VALIDITY: str = "PT1H"
     DOWNLOAD_MAX_VALIDITY_SECONDS: int = 24 * 3600
-    DOWNLOAD_TOKEN_EXCHANGE_CONCURRENCY: int = 10
+    DOWNLOAD_TOKEN_EXCHANGE_CONCURRENCY: int = Field(default=10, ge=1)
 
     # Storage validation
     # DOWNLOAD_ALLOWED_STORAGE_HOSTS_JSON='["globe-door.ifh.de:2880", "dcache-door.pic.es"]'
@@ -34,15 +33,22 @@ class DownloadSettings(BaseSettings):
     # DOWNLOAD_LFN_PREFIX_MAP_JSON='{"lfn:/data/":"https://webdav-cta.pic.es:8454/CTAO/Open-SDC/data/"}'
     DOWNLOAD_LFN_PREFIX_MAP_JSON: str = "{}"
 
+    # Manifest downloads: shared snapshots and encrypted, short-lived collection tokens.
+    DOWNLOAD_PUBLIC_ORIGIN: str = ""
+    DOWNLOAD_OIDC_ISSUER: str = ""
+    DOWNLOAD_OIDC_AUDIENCE: str = ""
+    DOWNLOAD_CATALOGUE_BASE_URL: str = ""
+    DOWNLOAD_REDIS_URL: str = ""
+    DOWNLOAD_CACHE_ENCRYPTION_KEY: str = ""
+    DOWNLOAD_COLLECTIONS_JSON: str = "{}"
+    DOWNLOAD_STORAGE_AUDIENCE: str = ""
+    DOWNLOAD_STORAGE_TOKEN_SECONDS: int = Field(default=300, ge=60, le=600)
+    DOWNLOAD_IDLE_SECONDS: int = Field(default=86400, ge=60)
+    DOWNLOAD_CREATES_PER_MINUTE: int = Field(default=10, ge=1)
+    DOWNLOAD_STARTS_PER_MINUTE: int = Field(default=120, ge=1)
+
     # Health checks
     RUCIO_BASE_URL: str | None = None
-
-    @field_validator("DOWNLOAD_MAX_FILES")
-    @classmethod
-    def _positive_max_files(cls, value: int) -> int:
-        if value <= 0:
-            raise ValueError("DOWNLOAD_MAX_FILES must be positive")
-        return value
 
     @property
     def allowed_storage_hosts(self) -> set[str]:

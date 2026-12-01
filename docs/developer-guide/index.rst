@@ -9,6 +9,7 @@ Technical documentation for developers working on or deploying the CTAO Data Exp
 
    architecture
    download-flows
+   live-tests
    bulk-download
    configuration
    api

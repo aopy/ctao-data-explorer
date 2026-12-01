@@ -116,3 +116,12 @@ scripts/
 AGENTS.md
 .agents/
 skills-lock.json
+
+ctao-data/
+ctao-data-retest/
+
+js/junit.xml
+
+ctao-download.py
+chart/values-private*.yaml
+!chart/Chart.lock

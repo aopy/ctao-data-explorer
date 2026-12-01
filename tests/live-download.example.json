@@ -1,0 +1,10 @@
+{
+  "obscore_table": "ctao_sdc.obscore",
+  "obs_id": "5000000001",
+  "target_name": "NGC 1275",
+  "lfn": "lfn:/data/data/dl3/CTAO-N/dl3-event-obs5000000001.fits.gz",
+  "storage_url": "https://webdav-cta.pic.es:8454/CTAO/Open-SDC/data/data/dl3/CTAO-N/dl3-event-obs5000000001.fits.gz",
+  "filename": "dl3-event-obs5000000001.fits.gz",
+  "size_bytes": 0,
+  "sha256": "REPLACE_WITH_INDEPENDENT_SHA256"
+}

@@ -1,0 +1,1 @@
+Update the frontend nginx base image to 1.30.7, which fixes the HTTP/2 vulnerabilities CVE-2026-123633 and CVE-2026-123007.

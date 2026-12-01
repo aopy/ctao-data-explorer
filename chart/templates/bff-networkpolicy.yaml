@@ -1,0 +1,21 @@
+{{- if and .Values.bff.enabled .Values.bffIntegration.bundledRedis }}
+{{- $name := include "ctao-data-explorer.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-bff-redis
+spec:
+  podSelector:
+    matchLabels:
+      explorer.ctao.org/component: bff-redis
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "web-bff.selectorLabels" .Subcharts.bff | nindent 14 }}
+      ports:
+        - port: 6379
+  egress: []
+{{- end }}

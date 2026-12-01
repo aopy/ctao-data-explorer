@@ -27,7 +27,7 @@ spec:
         {{- toYaml .Values.postgresql.primary.podSecurityContext | nindent 8 }}
       containers:
         - name: postgresql
-          image: {{ .Values.global.dockerProxy }}/postgres:17-alpine
+          image: {{ .Values.global.dockerProxy }}/postgres:17.11-alpine3.24
           securityContext:
           {{- toYaml .Values.postgresql.primary.securityContext | nindent 12 }}
           imagePullPolicy: IfNotPresent

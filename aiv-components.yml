@@ -1,0 +1,10 @@
+components:
+  - name: python-services
+    type: python
+    path: .
+  - name: frontend
+    type: node
+    path: js
+  - name: deployment
+    type: helm
+    path: chart

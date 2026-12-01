@@ -1,5 +1,5 @@
 # Frontend (Node.js)
-FROM harbor.cta-observatory.org/proxy_cache/node:24.13-alpine AS build
+FROM harbor.cta-observatory.org/proxy_cache/node:24.22.1-alpine AS build
 
 WORKDIR /frontend
 
@@ -13,7 +13,7 @@ COPY js .
 RUN npm run build
 
 # Runtime stage
-FROM harbor.cta-observatory.org/proxy_cache/nginx:1.30.0-alpine
+FROM harbor.cta-observatory.org/proxy_cache/nginx:1.30.7-alpine
 
 # Remove default nginx config
 RUN rm /etc/nginx/conf.d/default.conf
@@ -23,6 +23,10 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 # Copy built React app
 COPY --from=build /frontend/build /usr/share/nginx/html
+
+# nginx user (uid 101); the pid file and cache dirs must be writable by it
+RUN chown 101:101 /run /var/cache/nginx
+USER 101:101
 
 EXPOSE 80
 

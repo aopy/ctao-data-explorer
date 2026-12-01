@@ -1,0 +1,2 @@
+Enable live staging tests for IAM, PIC dCache, SIMBAD, NED, and Aladin while keeping routine CI isolated from external services.
+See the live-test documentation for environment setup and execution.

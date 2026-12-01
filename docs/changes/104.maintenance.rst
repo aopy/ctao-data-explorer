@@ -1,0 +1,1 @@
+Stabilize browser CI tests by isolating external services, using locked dependencies and explicit UI readiness checks, and preserving diagnostics on failure. Documented how to run isolated tests in CI and live-service tests against staging.
